@@ -17,13 +17,30 @@ module Bivrotha
              .to_h { |p| [p, "PURPOSE_#{p.upcase}"] }.freeze
 
   # Raised for non-retryable (or exhausted) HTTP failures.
+  # code, message, fields, request_id and docs come from the API error shape
+  # {error, message, fields:[{path, rule}], requestId, docs}.
   class Error < StandardError
-    attr_reader :status, :body
+    attr_reader :status, :body, :code, :fields, :request_id, :docs
 
     def initialize(status, body)
-      super("bivrotha: http #{status}: #{body}")
+      j = begin
+        JSON.parse(body.to_s)
+      rescue JSON::ParserError
+        {}
+      end
+      j = {} unless j.is_a?(Hash)
       @status = status
       @body = body
+      @code = (j["error"] || j["code"] || "http_#{status}").to_s
+      @fields = Array(j["fields"]).select { |f| f.is_a?(Hash) && f.key?("path") }
+      @request_id = j["requestId"]
+      @docs = j["docs"]
+      msg = j["message"] || body.to_s[0, 500]
+      super("bivrotha: http #{status} #{@code}: #{msg.to_s.empty? ? @code : msg}")
+    end
+
+    def retryable?
+      [408, 429].include?(status) || status >= 500
     end
   end
 
