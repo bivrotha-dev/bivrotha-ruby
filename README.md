@@ -1,32 +1,32 @@
 # Bivrotha Ruby SDK
 
-Server-side Ruby client for sending consent-gated events to Bivrotha.
+Server-side Ruby client for Bivrotha: consent-gated events, identify with contact tokenisation, and profile reads. Ruby 3.1+, standard library only.
 
 ## Install
 
-```
-gem install bivrotha
-```
+Not on RubyGems yet. In your Gemfile:
 
-Ruby 3.1+, no dependencies beyond the standard library.
+```ruby
+gem "bivrotha", git: "https://github.com/bivrotha-dev/bivrotha-ruby"
+```
 
 ## Usage
 
 ```ruby
 require "bivrotha"
 
-bv = Bivrotha::Client.new(base_url: "https://edge.example.com", api_key: ENV["BIVROTHA_API_KEY"])
-# or: client_id:/client_secret: (OAuth client credentials), or property_id: with a property secret as api_key
+bv = Bivrotha::Client.new(base_url: "https://edge.bivrotha.com", api_key: ENV["BV_SECRET"], property_id: ENV["BV_PROPERTY"])
 
 bv.set_consent(%w[analytics]) # nothing is sent until consent is set
 bv.track("purchase", props: { total: 42 }, subject: { accountId: "u_1" })
 bv.identify(account_id: "u_1", contact: { email: "a@b.com" })
 bv.batch([{ event: "view", purpose: "analytics" }, { event: "ad_click", purpose: "advertising" }]) # => 1
+bv.features("u_1", ["intent"], "personalization")
 ```
 
-Only events whose purpose was granted leave the process. Failed requests are retried on 429/5xx with the same idempotency key; other failures raise `Bivrotha::Error` (with `#status`).
+Failures raise `Bivrotha::Error` with `#status`.
 
-Docs: https://bivrotha.com/docs
+## API
 
 ## Compatibility and support
 
