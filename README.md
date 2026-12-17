@@ -31,15 +31,15 @@ retried (3 times, jittered backoff, same idempotency key) before the error is ra
 
 ## API
 
-| Method | Edge route | Notes |
-|---|---|---|
-| `Bivrotha::Client.new(base_url:, api_key:, property_id:)` | | `property_id` set: `api_key` is the property secret, sent as `X-Bivrotha-Property` / `X-Bivrotha-Secret`; or `client_id:` + `client_secret:` for OAuth |
-| `set_consent(purposes)` | | Granted purposes; nothing is sent before this |
-| `track(event, props:, subject:, purpose:)` | `POST /v1/events` | `true` if sent, `false` if the purpose is not granted |
-| `batch(events)` | `POST /v1/batch` | Events whose purpose is not granted are dropped; returns the number sent |
-| `identify(account_id:, anonymous_id:, contact:, traits:, purpose:)` | `POST /v1/identify` | Email and phone are normalised; the edge tokenises them |
-| `features(subject, patterns, purpose)` | `GET /v1/profiles/{subject}/features` | |
-| `recommend(slot:, catalog:, subject:, limit:, purpose:, **body)` | `POST /v1/recommend` | The one recommend body; extra keywords (`strategy:`, `itemId:`, `candidateIds:`, `filters:`, `rules:`) are sent as-is |
+| Method                                                              | Edge route                            | Notes                                                                                                                                                  |
+| ------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Bivrotha::Client.new(base_url:, api_key:, property_id:)`           |                                       | `property_id` set: `api_key` is the property secret, sent as `X-Bivrotha-Property` / `X-Bivrotha-Secret`; or `client_id:` + `client_secret:` for OAuth |
+| `set_consent(purposes)`                                             |                                       | Granted purposes; nothing is sent before this                                                                                                          |
+| `track(event, props:, subject:, purpose:)`                          | `POST /v1/events`                     | `true` if sent, `false` if the purpose is not granted                                                                                                  |
+| `batch(events)`                                                     | `POST /v1/batch`                      | Events whose purpose is not granted are dropped; returns the number sent                                                                               |
+| `identify(account_id:, anonymous_id:, contact:, traits:, purpose:)` | `POST /v1/identify`                   | Email and phone are normalised; the edge tokenises them                                                                                                |
+| `features(subject, patterns, purpose)`                              | `GET /v1/profiles/{subject}/features` |                                                                                                                                                        |
+| `recommend(slot:, catalog:, subject:, limit:, purpose:, **body)`    | `POST /v1/recommend`                  | The one recommend body; extra keywords (`strategy:`, `itemId:`, `candidateIds:`, `filters:`, `rules:`) are sent as-is                                  |
 
 ## Compatibility and support
 
