@@ -101,8 +101,10 @@ module Bivrotha
       send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
     end
 
-    def recommend(slot:, catalog:, subject: nil, limit: nil, purpose: nil)
-      body = { slot: slot, catalog: catalog, subject: subject, limit: limit, purpose: purpose }.compact
+    # The one recommend body (docs/recommendations.md); extra keywords (strategy:, itemId:, candidateIds:,
+    # seenIds:, filters:, rules:, fields:) are sent as-is.
+    def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
+      body = extra.merge(slot: slot, catalog: catalog, subject: subject, limit: limit, purpose: purpose).compact
       send_request(:post, "/v1/recommend", body)
     end
 
