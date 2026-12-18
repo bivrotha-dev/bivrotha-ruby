@@ -3,9 +3,9 @@ require "socket"
 require "net/http"
 require "bivrotha"
 
-FIXTURE = [File.expand_path("../testdata/conformance.json", __dir__), File.expand_path("../../py/conformance.json", __dir__)]
+FIXTURE = [File.expand_path("../testdata/conformance.json", __dir__), File.expand_path("../../conformance.json", __dir__)]
           .find { |p| File.exist?(p) }
-CASES = JSON.parse(File.read(FIXTURE))["cases"]
+CASES = JSON.parse(File.read(FIXTURE))["server"]["cases"]
 LIVE = %w[EDGE_URL PROPERTY_ID PROPERTY_SECRET].to_h { |k| [k, ENV["BV_#{k}"]] }
 V7 = /\A\h{8}-\h{4}-7\h{3}-[89ab]\h{3}-\h{12}\z/
 
