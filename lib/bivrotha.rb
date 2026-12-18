@@ -10,6 +10,7 @@ require "securerandom"
 require "uri"
 require_relative "bivrotha/flags"
 require_relative "bivrotha/routes"
+require_relative "bivrotha/sse"
 
 module Bivrotha
   VERSION = "0.1.0"
@@ -218,7 +219,106 @@ module Bivrotha
 
     def features(subject, patterns, purpose)
       q = URI.encode_www_form(keys: patterns.join(","), purpose: purpose)
-      send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
+      send_request(:get, "#{subject_path(Routes::PROFILE_FEATURES, subject)}?#{q}")
+    end
+
+    # The profile document (PRO-1); an unknown subject is {"known" => false}, not an error.
+    # include:/keys: narrow it, explain: true adds why each value is there (PRO-4).
+    def profile(subject, purpose: "personalization", include: nil, keys: nil, explain: false)
+      q = { purpose: purpose, include: include&.join(","), keys: keys&.join(","),
+            explain: explain ? "1" : nil }.compact
+      path = "#{subject_path(Routes::PROFILE, subject)}?#{URI.encode_www_form(q)}"
+      send_request(:get, path) || {}
+    rescue Error => e
+      raise unless e.status == 404
+
+      { "known" => false }
+    end
+
+    def get_preferences(subject)
+      send_request(:get, subject_path(Routes::PROFILE_PREFERENCES, subject)) || {}
+    end
+
+    # Stated preferences (PREF-1); nil as a value clears that key. Needs personalization.
+    def set_preferences(subject, values)
+      return false unless allowed?("personalization")
+
+      send_request(:put, subject_path(Routes::PROFILE_PREFERENCES, subject), { values: values },
+                   SecureRandom.uuid)
+      true
+    end
+
+    def clear_preferences(subject)
+      send_request(:delete, subject_path(Routes::PROFILE_PREFERENCES, subject)) || {}
+    end
+
+    # Joins an anonymous id to an account at login (ID-2) and says what happened:
+    # {"profileId", "merged", "accountWasKnown", "eventsMoved"}. nil without consent;
+    # a shared-device clash raises Error 409 identity_conflict.
+    def alias(anonymous_id, account_id, purpose: DEFAULT_PURPOSE)
+      return nil unless allowed?(purpose)
+
+      send_request(:post, Routes::ALIAS, { anonymousId: anonymous_id, accountId: account_id })
+    end
+
+    # Did it arrive: {"event" => {"id", "status", "reason", ...}}.
+    def event_fate(event_id)
+      send_request(:get, Routes::EVENT_FATE.sub("{id}", URI.encode_uri_component(event_id)))
+    end
+
+    # Newest events of the property in any lane, by status and subject (P0-3).
+    def recent_events(status: nil, subject: nil, limit: nil)
+      q = URI.encode_www_form({ status: status, subject: subject, limit: limit }.compact)
+      send_request(:get, q.empty? ? Routes::EVENTS : "#{Routes::EVENTS}?#{q}")
+    end
+
+    # Profile changes after `after` (PRO-10): {"changes" => [...], "next"}.
+    # names: "legacy" returns segment_* kinds.
+    def changes(after: nil, subject: nil, limit: nil, names: nil)
+      q = URI.encode_www_form({ after: after, subject: subject, limit: limit,
+                                names: names }.compact)
+      send_request(:get, "#{Routes::PROFILE_CHANGES}?#{q}")
+    end
+
+    # Follows the SSE change stream, yielding each change, reconnecting from the last id with
+    # jittered backoff until stop.call is true. 4xx other than 429 raises Error.
+    def change_stream(after: nil, subject: nil, names: nil, stop: -> { false })
+      backoff = 1.0
+      until stop.call
+        q = URI.encode_www_form({ after: after, subject: subject, names: names }.compact)
+        uri = URI("#{@base}#{Routes::PROFILE_CHANGES_STREAM}?#{q}")
+        begin
+          Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
+                                              open_timeout: @timeout,
+                                              read_timeout: [@timeout, 90].max) do |h|
+            get = Net::HTTP::Get.new(uri, auth_headers.merge("accept" => "text/event-stream"))
+            h.request(get) do |res|
+              code = res.code.to_i
+              raise Error.new(code, res.body.to_s) if code >= 400 && code < 500 && code != 429
+              next if code >= 300
+
+              parser = SSE.new
+              res.read_body do |chunk|
+                parser.feed(chunk).each do |ev|
+                  next unless ev["event"] == "change"
+
+                  ch = JSON.parse(ev["data"])
+                  after = ev["id"].empty? ? ch["id"].to_s : ev["id"]
+                  backoff = 1.0
+                  yield ch
+                end
+                break if stop.call
+              end
+            end
+          end
+        rescue SystemCallError, IOError, Timeout::Error, SocketError
+          nil # reconnect below
+        end
+        break if stop.call
+
+        @sleep.call(backoff / 2 + rand * backoff)
+        backoff = [backoff * 2, 30.0].min
+      end
     end
 
     # Mints a visitor token (PRO-6) for the anonymous visitor this server served; the browser
@@ -231,8 +331,8 @@ module Bivrotha
 
     # Who or what set each preference value (stated, inferred or network), newest first.
     def preference_history(subject, limit: 100)
-      s = URI.encode_uri_component(subject)
-      send_request(:get, "/v1/profiles/#{s}/preferences/history?limit=#{Integer(limit)}")
+      path = subject_path(Routes::PREFERENCE_HISTORY, subject)
+      send_request(:get, "#{path}?limit=#{Integer(limit)}")
     end
 
     # Account or group profile (PRO-12): traits merge, members: replaces the list,
@@ -241,13 +341,13 @@ module Bivrotha
                   remove_members: nil)
       body = { kind: kind, traits: traits, members: members, addMembers: add_members,
                removeMembers: remove_members }.compact
-      send_request(:put, "/v1/groups/#{URI.encode_uri_component(group_id)}", body)
+      send_request(:put, Routes::GROUP.sub("{group}", URI.encode_uri_component(group_id)), body)
     end
 
     # The group rolled up from its members' consent-gated documents (default purpose analytics).
     def get_group(group_id, purpose: nil, after: nil, limit: nil)
       q = URI.encode_www_form({ purpose: purpose, after: after, limit: limit }.compact)
-      path = "/v1/groups/#{URI.encode_uri_component(group_id)}"
+      path = Routes::GROUP.sub("{group}", URI.encode_uri_component(group_id))
       send_request(:get, q.empty? ? path : "#{path}?#{q}")
     end
 
@@ -276,6 +376,8 @@ module Bivrotha
     end
 
     private
+
+    def subject_path(route, subject) = route.sub("{subject}", URI.encode_uri_component(subject))
 
     def blank?(v) = v.nil? || (v.respond_to?(:empty?) && v.empty?)
 
@@ -356,7 +458,8 @@ module Bivrotha
 
     def http(method, url, payload, headers)
       uri = URI(url)
-      klass = { get: Net::HTTP::Get, put: Net::HTTP::Put }.fetch(method, Net::HTTP::Post)
+      klass = { get: Net::HTTP::Get, put: Net::HTTP::Put, delete: Net::HTTP::Delete }
+              .fetch(method, Net::HTTP::Post)
       req = klass.new(uri, headers)
       req.body = payload if payload
       res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",

@@ -18,5 +18,10 @@ module Bivrotha
     VISITOR_TOKENS = "/v1/visitor-tokens"
     PROFILE_CHANGES = "/v1/profiles/changes"
     PROFILE_CHANGES_STREAM = "/v1/profiles/changes/stream"
+    PREFERENCE_HISTORY = "/v1/profiles/{subject}/preferences/history"
+    ALIAS = "/v1/alias"
+    EVENT_FATE = "/v1/events/{id}"
+    GROUP = "/v1/groups/{group}"
+    MESSAGES = "/v1/profiles/{subject}/messages"
   end
 end
