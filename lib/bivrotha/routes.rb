@@ -15,5 +15,6 @@ module Bivrotha
     PROFILE = "/v1/profiles/{subject}"
     PROFILE_FEATURES = "/v1/profiles/{subject}/features"
     PROFILE_PREFERENCES = "/v1/profiles/{subject}/preferences"
+    VISITOR_TOKENS = "/v1/visitor-tokens"
   end
 end

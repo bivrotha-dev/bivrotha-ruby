@@ -221,6 +221,14 @@ module Bivrotha
       send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
     end
 
+    # Mints a visitor token (PRO-6) for the anonymous visitor this server served; the browser
+    # sends it as X-Bivrotha-Visitor to read or change only that visitor's profile.
+    # Returns {"token", "header", "subject", "expiresAt"}. ttl_seconds: 60 to 2592000 (nil = 24h).
+    def visitor_token(subject, ttl_seconds: nil)
+      body = { subject: subject, ttlSeconds: ttl_seconds }.compact
+      send_request(:post, Routes::VISITOR_TOKENS, body)
+    end
+
     # The one recommend body (docs/recommendations.md); extra keywords (strategy:, itemId:, candidateIds:,
     # seenIds:, filters:, rules:, fields:) are sent as-is.
     def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
