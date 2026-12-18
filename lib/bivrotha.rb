@@ -16,6 +16,15 @@ module Bivrotha
   DEFAULT_PURPOSE = "analytics"
   # Client credentials are exchanged at the management app, not the edge (C7).
   DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
+  DEFAULT_EDGE_URL = "https://edge.bivrotha.com"
+
+  # The variables the CLI, the MCP server and every server SDK share (CLI-1): BIVROTHA_<name>
+  # wins; NET_<name> is the deprecated pre-rename spelling. Empty counts as unset.
+  def self.env_default(name)
+    keys = ["BIVROTHA_#{name}", "NET_#{name}"]
+    keys << "NET_API_TOKEN" if name == "TOKEN"
+    keys.map { |k| ENV.fetch(k, nil) }.find { |v| v && !v.empty? }
+  end
   # Mirrors the generated map in sdk/go/envelope_gen.go (event.v1 Purpose enum).
   PURPOSES = %w[personalization analytics advertising recommendations measurement research security clean_room]
              .to_h { |p| [p, "PURPOSE_#{p.upcase}"] }.freeze
@@ -71,9 +80,15 @@ module Bivrotha
 
   class Client
     # property_id set: api_key is a property secret, sent as X-Bivrotha-* headers.
-    def initialize(base_url:, api_key: nil, client_id: nil, client_secret: nil, property_id: nil,
-                   max_retries: 3, timeout: 10, sleep: ->(s) { Kernel.sleep(s) },
+    # Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
+    # BIVROTHA_PROPERTY_ID (NET_* still work), the variables the CLI and MCP server read.
+    def initialize(base_url: nil, api_key: nil, client_id: nil, client_secret: nil,
+                   property_id: nil, max_retries: 3, timeout: 10,
+                   sleep: ->(s) { Kernel.sleep(s) },
                    token_url: DEFAULT_TOKEN_URL, flags_ttl: 30, environment: nil, offline_dir: nil)
+      base_url ||= Bivrotha.env_default("EDGE_URL") || DEFAULT_EDGE_URL
+      api_key ||= Bivrotha.env_default("API_KEY") if blank?(client_id)
+      property_id ||= Bivrotha.env_default("PROPERTY_ID")
       raise ArgumentError, "api_key or client_id+client_secret required" if blank?(api_key) && (blank?(client_id) || blank?(client_secret))
 
       @base = base_url.chomp("/")
