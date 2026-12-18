@@ -2,7 +2,8 @@ require "minitest/autorun"
 require "tmpdir"
 require "bivrotha"
 
-VECTORS = JSON.parse(File.read(File.expand_path("../../flags-v2-vectors.json", __dir__)))
+VECTORS = JSON.parse(File.read([File.expand_path("../testdata/flags-v2-vectors.json", __dir__),
+                                 File.expand_path("../../flags-v2-vectors.json", __dir__)].find { |p| File.exist?(p) }))
 
 class FlagsTest < Minitest::Test
   FLAGS = VECTORS["flags"].to_h { |f| [f["key"], f] }
