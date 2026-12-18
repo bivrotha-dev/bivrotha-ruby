@@ -113,15 +113,16 @@ class ConformanceTest < Minitest::Test
         end
         s.read(h["content-length"].to_i)
         edge_hits << [path, h["authorization"]]
-        body = path == "/v1/oauth/token" ? '{"access_token":"jwt","expires_in":3600}' : "{}"
+        body = path == "/api/oauth/token" ? '{"access_token":"jwt","expires_in":3600}' : "{}"
         s.write("HTTP/1.1 200 OK\r\ncontent-length: #{body.bytesize}\r\nconnection: close\r\n\r\n#{body}")
         s.close
       end
     end
-    cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{srv.addr[1]}", client_id: "id", client_secret: "s")
+    base = "http://127.0.0.1:#{srv.addr[1]}"
+    cl = Bivrotha::Client.new(base_url: base, client_id: "id", client_secret: "s", token_url: "#{base}/api/oauth/token")
     cl.set_consent(["analytics"])
     2.times { cl.track("e") }
-    assert_equal [["/v1/oauth/token", nil], ["/v1/events", "Bearer jwt"], ["/v1/events", "Bearer jwt"]], edge_hits
+    assert_equal [["/api/oauth/token", nil], ["/v1/events", "Bearer jwt"], ["/v1/events", "Bearer jwt"]], edge_hits
   ensure
     t&.kill
     srv&.close

@@ -8,10 +8,13 @@ require "json"
 require "net/http"
 require "securerandom"
 require "uri"
+require_relative "bivrotha/flags"
 
 module Bivrotha
   VERSION = "0.1.0"
   DEFAULT_PURPOSE = "analytics"
+  # Client credentials are exchanged at the management app, not the edge (C7).
+  DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
   # Mirrors the generated map in sdk/go/envelope_gen.go (event.v1 Purpose enum).
   PURPOSES = %w[personalization analytics advertising recommendations measurement research security clean_room]
              .to_h { |p| [p, "PURPOSE_#{p.upcase}"] }.freeze
@@ -68,7 +71,8 @@ module Bivrotha
   class Client
     # property_id set: api_key is a property secret, sent as X-Bivrotha-* headers.
     def initialize(base_url:, api_key: nil, client_id: nil, client_secret: nil, property_id: nil,
-                   max_retries: 3, timeout: 10, sleep: ->(s) { Kernel.sleep(s) })
+                   max_retries: 3, timeout: 10, sleep: ->(s) { Kernel.sleep(s) },
+                   token_url: DEFAULT_TOKEN_URL, flags_ttl: 30, environment: nil, offline_dir: nil)
       raise ArgumentError, "api_key or client_id+client_secret required" if blank?(api_key) && (blank?(client_id) || blank?(client_secret))
 
       @base = base_url.chomp("/")
@@ -77,6 +81,14 @@ module Bivrotha
       @mutex = Mutex.new
       @jwt = nil
       @consent = nil # nil = unset = denied
+      @token_url = token_url
+      # Flags ruleset v2: fetched once, re-read (conditional on the ETag) every flags_ttl seconds.
+      @flags_ttl, @env_override = flags_ttl, environment
+      @flags = nil # [map, environment, etag, fetched_at]
+      @exposed = {}
+      # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
+      @outbox = offline_dir && File.join(offline_dir, "bivrotha-outbox.jsonl")
+      @outbox_mutex = Mutex.new
     end
 
     # Replaces the granted purposes. Until called, every send is dropped.
@@ -90,7 +102,7 @@ module Bivrotha
       return false unless allowed?(purpose)
 
       id = Bivrotha.uuid7
-      send_request(:post, "/v1/events", envelope(id, event, props, subject, purpose), id)
+      deliver("/v1/events", envelope(id, event, props, subject, purpose), id)
       true
     end
 
@@ -98,7 +110,7 @@ module Bivrotha
     def batch(events)
       items = events.map { |e| e.transform_keys(&:to_s) }.select { |e| allowed?(e["purpose"]) }
                     .map { |e| envelope(Bivrotha.uuid7, e["event"], e["props"], e["subject"], e["purpose"]) }
-      send_request(:post, "/v1/batch", { "events" => items }, Bivrotha.uuid7) unless items.empty?
+      deliver("/v1/batch", { "events" => items }, Bivrotha.uuid7) unless items.empty?
       items.size
     end
 
@@ -108,9 +120,99 @@ module Bivrotha
 
       ids = Bivrotha.normalize_contact(contact || {}).map { |k, v| { "kind" => k, "value" => v } }
       id = Bivrotha.uuid7
-      send_request(:post, "/v1/identify",
-                   envelope(id, "identify", traits, { accountId: account_id, anonymousId: anonymous_id }, purpose, ids), id)
+      deliver("/v1/identify",
+              envelope(id, "identify", traits, { accountId: account_id, anonymousId: anonymous_id }, purpose, ids), id)
       true
+    end
+
+    # Withdraws purposes (all when nil) for subject: collection stops and derived data is dropped.
+    # erase: true also deletes the subject's raw events, like a deletion request.
+    def revoke(subject, purposes: nil, erase: false)
+      body = { "subject" => subject }
+      body["purposes"] = purposes.map { |p| PURPOSES.fetch(p.to_s, p.to_s) } if purposes
+      body["erase"] = true if erase
+      send_request(:post, "/v1/consent/revoke", body, Bivrotha.uuid7)
+    end
+
+    # Replays the offline outbox in order; stops at the first transient failure. A permanent 4xx
+    # drops that entry. Returns how many entries are still waiting.
+    def flush_offline
+      return 0 unless @outbox && File.exist?(@outbox)
+
+      @outbox_mutex.synchronize do
+        items = File.readlines(@outbox).reject { |l| l.strip.empty? }.map { |l| JSON.parse(l) }
+        left = []
+        items.each_with_index do |it, i|
+          send_request(:post, it["path"], it["body"], it["idem"])
+        rescue Error => e
+          next unless e.retryable?
+
+          left = items[i..]
+          break
+        rescue SystemCallError, IOError, Timeout::Error, SocketError
+          left = items[i..]
+          break
+        end
+        File.write("#{@outbox}.tmp", left.map { |x| "#{JSON.generate(x)}\n" }.join)
+        File.rename("#{@outbox}.tmp", @outbox)
+        left.size
+      end
+    end
+
+    # Fetches the flag document now (conditional on the last ETag).
+    def refresh_flags
+      h = auth_headers
+      h["if-none-match"] = @flags[2] if @flags && !blank?(@flags[2])
+      status, raw, etag = http(:get, @base + "/v1/flags", nil, h)
+      if status == 304 && @flags
+        @flags = [@flags[0], @flags[1], @flags[2], now]
+        return @flags[0]
+      end
+      raise Error.new(status, raw) if status >= 300
+
+      doc = JSON.parse(raw)
+      map = (doc["flags"] || []).to_h { |f| [f["key"], f] }
+      @flags = [map, doc["environment"], etag, now]
+      map
+    end
+
+    # {"variant", "value", "exposure", "reason"}. subject should be the account id once known.
+    # Without the personalization purpose, or for an unknown flag, the fallback. One $exposure
+    # event is logged per subject, flag and variant.
+    def flag_decision(key, subject, segments: [], traits: {}, fallback: "control")
+      miss = { "variant" => fallback, "value" => fallback, "exposure" => false }
+      return miss.merge("reason" => "no_consent") unless allowed?("personalization")
+
+      begin
+        refresh_flags if @flags.nil? || now - @flags[3] >= @flags_ttl
+      rescue Error, SystemCallError, IOError, Timeout::Error, SocketError, JSON::ParserError
+        return miss.merge("reason" => "unknown_flag") if @flags.nil?
+      end
+      f = @flags[0][key]
+      return miss.merge("reason" => "unknown_flag") if f.nil?
+
+      d = Flags.evaluate(f, {
+                           "subject" => subject, "personalization" => true, "segments" => segments,
+                           "traits" => (traits || {}).transform_keys(&:to_s),
+                           "environment" => @env_override || @flags[1],
+                           "now" => (Time.now.to_f * 1000).to_i
+                         })
+      expose(key, d["variant"], subject) if d["exposure"] && !blank?(subject)
+      d.merge("reason" => d["exposure"] ? "evaluated" : "default")
+    end
+
+    def flag(key, subject, **kw) = flag_decision(key, subject, **kw)["variant"]
+
+    # Typed value: fallback without consent, for an unknown flag or a value of another type.
+    def flag_value(key, subject, fallback, **kw)
+      d = flag_decision(key, subject, **kw)
+      v = %w[evaluated default].include?(d["reason"]) ? d["value"] : nil
+      return fallback if v.nil?
+      return v if fallback.nil?
+      return (Flags.bool?(v) ? v : fallback) if Flags.bool?(fallback)
+      return (Flags.num?(v) ? v : fallback) if Flags.num?(fallback)
+
+      v.is_a?(fallback.class) ? v : fallback
     end
 
     def features(subject, patterns, purpose)
@@ -131,7 +233,7 @@ module Bivrotha
       @mutex.synchronize do
         return @jwt[0] if @jwt && @jwt[1] - 30 > now
 
-        status, raw = http(:post, "/v1/oauth/token",
+        status, raw = http(:post, @token_url,
                            URI.encode_www_form(grant_type: "client_credentials", client_id: @cid, client_secret: @secret),
                            { "content-type" => "application/x-www-form-urlencoded" })
         raise Error.new(status, "token request failed") if status >= 300
@@ -144,7 +246,38 @@ module Bivrotha
 
     private
 
-    def blank?(v) = v.nil? || v.empty?
+    def blank?(v) = v.nil? || (v.respond_to?(:empty?) && v.empty?)
+
+    def auth_headers
+      @property ? { "x-bivrotha-property" => @property, "x-bivrotha-secret" => @key } : { "authorization" => "Bearer #{token}" }
+    end
+
+    def expose(key, variant, subject)
+      k = "#{key}\0#{variant}\0#{subject}"
+      return if @exposed.key?(k) || !allowed?(DEFAULT_PURPOSE)
+
+      @exposed[k] = true
+      @exposed.shift if @exposed.size > 50_000 # bounded: forget the oldest; readouts dedupe
+      track("$exposure", props: { "flag" => key, "variant" => variant }, subject: { anonymousId: subject })
+    rescue Error, SystemCallError, IOError, Timeout::Error, SocketError
+      nil # an exposure must never break the caller's request
+    end
+
+    # POST with retries; with offline_dir set a transient failure is kept on disk (with its
+    # idempotency key, so a replay never double-counts) instead of raised.
+    def deliver(path, body, idem)
+      begin
+        send_request(:post, path, body, idem)
+      rescue Error, SystemCallError, IOError, Timeout::Error, SocketError => e
+        raise if @outbox.nil? || (e.is_a?(Error) && !e.retryable?)
+
+        @outbox_mutex.synchronize do
+          File.open(@outbox, "a") { |f| f.puts(JSON.generate({ "path" => path, "body" => body, "idem" => idem })) }
+        end
+        return
+      end
+      flush_offline
+    end
     def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
     def allowed?(purpose)
@@ -175,10 +308,10 @@ module Bivrotha
       loop do
         last = attempt >= @retries
         begin
-          h = @property ? { "x-bivrotha-property" => @property, "x-bivrotha-secret" => @key } : { "authorization" => "Bearer #{token}" }
+          h = auth_headers
           h["content-type"] = "application/json" if payload
           h["idempotency-key"] = idem if idem
-          status, raw = http(method, path, payload, h)
+          status, raw = http(method, @base + path, payload, h)
         rescue SystemCallError, IOError, Timeout::Error, SocketError
           raise if last
         else
@@ -190,13 +323,13 @@ module Bivrotha
       end
     end
 
-    def http(method, path, payload, headers)
-      uri = URI(@base + path)
+    def http(method, url, payload, headers)
+      uri = URI(url)
       req = (method == :get ? Net::HTTP::Get : Net::HTTP::Post).new(uri, headers)
       req.body = payload if payload
       res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
                                                 open_timeout: @timeout, read_timeout: @timeout) { |h| h.request(req) }
-      [res.code.to_i, res.body.to_s]
+      [res.code.to_i, res.body.to_s, res["etag"].to_s]
     end
   end
 end
