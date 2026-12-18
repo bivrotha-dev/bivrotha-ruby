@@ -373,6 +373,51 @@ module Bivrotha
       send_request(:post, Routes::RECOMMEND, body)
     end
 
+    # Management API (EV-10, REC-3): the host the token URL points at, like the py SDK.
+    def delete_events(subject: nil, event_id: nil, from: nil, to: nil, event_name: nil, dry_run: false)
+      raise ArgumentError, "subject, event_id or a time range required" if [subject, event_id, from, to].all? { blank?(_1) }
+
+      send_request(:delete, mgmt("/events", subject: subject, eventId: event_id, from: from, to: to,
+                                            eventName: event_name, propertyId: @property,
+                                            dryRun: dry_run ? "true" : nil), nil, Bivrotha.uuid7)
+    end
+
+    # Full refund when amount (a decimal string) is nil.
+    def refund(event_id, reason, amount: nil, currency: nil)
+      body = { eventId: event_id, reason: reason, amount: amount, currency: currency }.compact
+      send_request(:post, mgmt("/events/refunds"), body, Bivrotha.uuid7)
+    end
+
+    def refunds(event_id: nil) = send_request(:get, mgmt("/events/refunds", eventId: event_id))
+
+    # PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a replace
+    # session: nothing is deleted until commit; a failed chunk aborts it.
+    def catalog_upsert(items, catalog: "default", mode: "upsert")
+      return { "upserted" => 0 } if items.empty?
+
+      url = mgmt("/catalogs/items")
+      rid = nil
+      rid = send_request(:post, "#{url}/replace", { catalog: catalog }, Bivrotha.uuid7)["replaceId"] if mode == "replace" && items.size > 1000
+      upserted, deleted = 0, nil
+      begin
+        items.each_slice(1000) do |chunk|
+          body = { catalog: catalog, mode: mode, items: chunk, replaceId: rid }.compact
+          r = send_request(:put, url, body, Bivrotha.uuid7) || {}
+          upserted += r.fetch("upserted", 0)
+          deleted = r.fetch("deleted", deleted)
+        end
+        deleted = send_request(:post, "#{url}/replace/commit", { catalog: catalog, replaceId: rid }, Bivrotha.uuid7)["deleted"] if rid
+      rescue StandardError
+        begin
+          send_request(:delete, "#{url}/replace?#{URI.encode_www_form(replaceId: rid)}") if rid
+        rescue StandardError
+          nil
+        end
+        raise
+      end
+      deleted.nil? ? { "upserted" => upserted } : { "upserted" => upserted, "deleted" => deleted }
+    end
+
     def token
       return @key unless blank?(@key)
 
@@ -391,6 +436,12 @@ module Bivrotha
     end
 
     private
+
+    def mgmt(path, q = {})
+      q = q.reject { |_, v| blank?(v) }
+      url = "#{@token_url.split("/api/oauth/token").first.chomp("/")}/api/v1#{path}"
+      q.empty? ? url : "#{url}?#{URI.encode_www_form(q)}"
+    end
 
     def subject_path(route, subject) = route.sub("{subject}", URI.encode_uri_component(subject))
 
@@ -459,7 +510,7 @@ module Bivrotha
           h = auth_headers
           h["content-type"] = "application/json" if payload
           h["idempotency-key"] = idem if idem
-          status, raw = http(method, @base + path, payload, h)
+          status, raw = http(method, path.start_with?("http://", "https://") ? path : @base + path, payload, h)
         rescue SystemCallError, IOError, Timeout::Error, SocketError
           raise if last
         else
