@@ -221,6 +221,22 @@ module Bivrotha
       send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
     end
 
+    # Account or group profile (PRO-12): traits merge, members: replaces the list,
+    # add_members: / remove_members: change it. Members are { subject:, role: }.
+    def set_group(group_id, kind: nil, traits: nil, members: nil, add_members: nil,
+                  remove_members: nil)
+      body = { kind: kind, traits: traits, members: members, addMembers: add_members,
+               removeMembers: remove_members }.compact
+      send_request(:put, "/v1/groups/#{URI.encode_uri_component(group_id)}", body)
+    end
+
+    # The group rolled up from its members' consent-gated documents (default purpose analytics).
+    def get_group(group_id, purpose: nil, after: nil, limit: nil)
+      q = URI.encode_www_form({ purpose: purpose, after: after, limit: limit }.compact)
+      path = "/v1/groups/#{URI.encode_uri_component(group_id)}"
+      send_request(:get, q.empty? ? path : "#{path}?#{q}")
+    end
+
     # The one recommend body (docs/recommendations.md); extra keywords (strategy:, itemId:, candidateIds:,
     # seenIds:, filters:, rules:, fields:) are sent as-is.
     def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
@@ -326,7 +342,8 @@ module Bivrotha
 
     def http(method, url, payload, headers)
       uri = URI(url)
-      req = (method == :get ? Net::HTTP::Get : Net::HTTP::Post).new(uri, headers)
+      klass = { get: Net::HTTP::Get, put: Net::HTTP::Put }.fetch(method, Net::HTTP::Post)
+      req = klass.new(uri, headers)
       req.body = payload if payload
       res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
                                                 open_timeout: @timeout, read_timeout: @timeout) { |h| h.request(req) }
