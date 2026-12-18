@@ -217,7 +217,7 @@ module Bivrotha
     end
 
     def features(subject, patterns, purpose)
-      q = URI.encode_www_form(names: patterns.join(","), purpose: purpose)
+      q = URI.encode_www_form(keys: patterns.join(","), purpose: purpose)
       send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
     end
 
