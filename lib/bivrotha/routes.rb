@@ -15,5 +15,7 @@ module Bivrotha
     PROFILE = "/v1/profiles/{subject}"
     PROFILE_FEATURES = "/v1/profiles/{subject}/features"
     PROFILE_PREFERENCES = "/v1/profiles/{subject}/preferences"
+    PROFILE_CHANGES = "/v1/profiles/changes"
+    PROFILE_CHANGES_STREAM = "/v1/profiles/changes/stream"
   end
 end
