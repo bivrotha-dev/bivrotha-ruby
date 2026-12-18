@@ -375,6 +375,20 @@ module Bivrotha
       send_request(:post, Routes::RECOMMEND, body)
     end
 
+    # What visitors like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): aggregates
+    # over >= 50 similar past visitors, never ids. Works from `context` alone; nothing is attached for you.
+    def lookalike(context = nil, subject: nil, consent: nil, scope: nil, outcomes: nil, explain: nil)
+      send_request(:post, Routes::LOOKALIKE, { subject: subject, context: context, consent: consent, scope: scope,
+                                               outcomes: outcomes, explain: explain }.compact)
+    end
+
+    # Similarity to a seed (segment, audience, list, "best_customers"): {"score", "percentile"}.
+    def lookalike_score(seed, subject: nil, context: nil)
+      raise ArgumentError, "seed is required" if blank?(seed)
+
+      send_request(:post, Routes::LOOKALIKE_SCORE, { seed: seed, subject: subject, context: context }.compact)
+    end
+
     # Management API (EV-10, REC-3): the host the token URL points at, like the py SDK.
     def delete_events(subject: nil, event_id: nil, from: nil, to: nil, event_name: nil, dry_run: false)
       raise ArgumentError, "subject, event_id or a time range required" if [subject, event_id, from, to].all? { blank?(_1) }

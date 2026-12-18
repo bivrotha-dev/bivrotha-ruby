@@ -11,6 +11,8 @@ module Bivrotha
     FLAGS = "/v1/flags"
     FLAGS_STREAM = "/v1/flags/stream"
     RECOMMEND = "/v1/recommend"
+    LOOKALIKE = "/v1/lookalike"
+    LOOKALIKE_SCORE = "/v1/lookalike/score"
     SDK_CONFIG = "/v1/sdk-config"
     PROFILE = "/v1/profiles/{subject}"
     PROFILE_FEATURES = "/v1/profiles/{subject}/features"
