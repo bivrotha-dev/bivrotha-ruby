@@ -367,7 +367,9 @@ module Bivrotha
     end
 
     # The one recommend body (docs/recommendations.md); extra keywords (strategy:, itemId:, candidateIds:,
-    # seenIds:, filters:, rules:, fields:) are sent as-is.
+    # candidates:, seenIds:, filters:, rules:, fields:) are sent as-is. candidates: [{id:, brand:, size:,
+    # category:, price: (number or {amount:, currency:})}]; the response's "removed" lists [{id, reason}]
+    # for candidates left out.
     def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
       body = extra.merge(slot: slot, catalog: catalog, subject: subject, limit: limit, purpose: purpose).compact
       send_request(:post, Routes::RECOMMEND, body)
