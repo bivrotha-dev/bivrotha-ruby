@@ -9,6 +9,7 @@ require "net/http"
 require "securerandom"
 require "uri"
 require_relative "bivrotha/flags"
+require_relative "bivrotha/routes"
 
 module Bivrotha
   VERSION = "0.1.0"
@@ -102,7 +103,7 @@ module Bivrotha
       return false unless allowed?(purpose)
 
       id = Bivrotha.uuid7
-      deliver("/v1/events", envelope(id, event, props, subject, purpose), id)
+      deliver(Routes::EVENTS, envelope(id, event, props, subject, purpose), id)
       true
     end
 
@@ -110,7 +111,7 @@ module Bivrotha
     def batch(events)
       items = events.map { |e| e.transform_keys(&:to_s) }.select { |e| allowed?(e["purpose"]) }
                     .map { |e| envelope(Bivrotha.uuid7, e["event"], e["props"], e["subject"], e["purpose"]) }
-      deliver("/v1/batch", { "events" => items }, Bivrotha.uuid7) unless items.empty?
+      deliver(Routes::BATCH, { "events" => items }, Bivrotha.uuid7) unless items.empty?
       items.size
     end
 
@@ -120,7 +121,7 @@ module Bivrotha
 
       ids = Bivrotha.normalize_contact(contact || {}).map { |k, v| { "kind" => k, "value" => v } }
       id = Bivrotha.uuid7
-      deliver("/v1/identify",
+      deliver(Routes::IDENTIFY,
               envelope(id, "identify", traits, { accountId: account_id, anonymousId: anonymous_id }, purpose, ids), id)
       true
     end
@@ -131,7 +132,7 @@ module Bivrotha
       body = { "subject" => subject }
       body["purposes"] = purposes.map { |p| PURPOSES.fetch(p.to_s, p.to_s) } if purposes
       body["erase"] = true if erase
-      send_request(:post, "/v1/consent/revoke", body, Bivrotha.uuid7)
+      send_request(:post, Routes::CONSENT_REVOKE, body, Bivrotha.uuid7)
     end
 
     # Replays the offline outbox in order; stops at the first transient failure. A permanent 4xx
@@ -163,7 +164,7 @@ module Bivrotha
     def refresh_flags
       h = auth_headers
       h["if-none-match"] = @flags[2] if @flags && !blank?(@flags[2])
-      status, raw, etag = http(:get, @base + "/v1/flags", nil, h)
+      status, raw, etag = http(:get, @base + Routes::FLAGS, nil, h)
       if status == 304 && @flags
         @flags = [@flags[0], @flags[1], @flags[2], now]
         return @flags[0]
@@ -224,7 +225,7 @@ module Bivrotha
     # seenIds:, filters:, rules:, fields:) are sent as-is.
     def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
       body = extra.merge(slot: slot, catalog: catalog, subject: subject, limit: limit, purpose: purpose).compact
-      send_request(:post, "/v1/recommend", body)
+      send_request(:post, Routes::RECOMMEND, body)
     end
 
     def token
