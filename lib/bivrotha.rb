@@ -221,6 +221,12 @@ module Bivrotha
       send_request(:get, "/v1/profiles/#{URI.encode_uri_component(subject)}/features?#{q}")
     end
 
+    # Who or what set each preference value (stated, inferred or network), newest first.
+    def preference_history(subject, limit: 100)
+      s = URI.encode_uri_component(subject)
+      send_request(:get, "/v1/profiles/#{s}/preferences/history?limit=#{Integer(limit)}")
+    end
+
     # The one recommend body (docs/recommendations.md); extra keywords (strategy:, itemId:, candidateIds:,
     # seenIds:, filters:, rules:, fields:) are sent as-is.
     def recommend(slot: nil, catalog: nil, subject: nil, limit: nil, purpose: nil, **extra)
