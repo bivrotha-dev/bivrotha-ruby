@@ -146,11 +146,18 @@ class ManagementConformanceTest < Minitest::Test
       assert_equal call["query"], q
       out
     when "billing" then cl.billing
+    when "tombstone.get" then cl.get_tombstone(call["subject"])
+    when "tombstone.lift" then cl.lift_tombstone(call["subject"], reason: call["reason"])
+    when "jobs.list" then cl.jobs.list(**pick.(:kind, :status, :limit, :cursor))
+    when "jobs.get" then cl.jobs.get(call["id"])
+    when "jobs.cancel" then cl.jobs.cancel(call["id"])
+    when "jobs.wait" then cl.jobs.wait(call["id"], interval_ms: call.fetch("intervalMs", 2000))
     else cl.install_vocabulary(call.fetch("version", "v1"), merge: call.fetch("merge", false))
     end
   end
 
-  JSON.parse(File.read(FIXTURE))["management"]["cases"].each_with_index do |c, i|
+  DOC = JSON.parse(File.read(FIXTURE))
+  (DOC["management"]["cases"] + DOC["jobs"]["cases"]).each_with_index do |c, i|
     define_method("test_management_#{i}_#{c["name"].gsub(/\W+/, "_")}") do
       cl = Bivrotha::Client.new(base_url: "http://edge", api_key: "k", token_url: "http://app/api/oauth/token", sleep: ->(_) {})
       ex = c["exchanges"].each
@@ -159,7 +166,7 @@ class ManagementConformanceTest < Minitest::Test
         x = ex.next
         u = URI(url)
         test.assert_equal [x["request"]["method"], "app", x["request"]["path"]], [m.to_s.upcase, u.host, u.path]
-        test.assert_equal x["request"]["query"], URI.decode_www_form(u.query.to_s).to_h
+        test.assert_equal x["request"].fetch("query", {}), URI.decode_www_form(u.query.to_s).to_h
         test.assert_equal x["request"]["body"], JSON.parse(payload) if x["request"].key?("body")
         [x["status"], x["response"].nil? ? "" : JSON.generate(x["response"]), ""]
       end
@@ -175,6 +182,83 @@ class ManagementConformanceTest < Minitest::Test
         c["result"].nil? ? assert_nil(got) : assert_equal(c["result"], got)
       end
       assert_raises(StopIteration) { ex.next }
+    end
+  end
+end
+
+class JobsWaitTest < Minitest::Test
+  def test_wait_times_out_with_job_wait_timeout
+    cl = Bivrotha::Client.new(base_url: "http://edge", api_key: "k", token_url: "http://app/api/oauth/token", sleep: ->(_) {})
+    cl.define_singleton_method(:http) { |*| [200, '{"id":"j1","status":"running"}', ""] }
+    e = assert_raises(Bivrotha::Error) { cl.jobs.wait("j1", timeout_ms: 5, interval_ms: 1) }
+    assert_equal [0, "job_wait_timeout"], [e.status, e.code]
+  end
+end
+
+# CS-33 / F-P53: consent errors and consent get, against an in-process edge with scripted answers.
+class ScriptedEdge
+  attr_reader :seen, :port
+
+  def initialize(responses)
+    @server = TCPServer.new("127.0.0.1", 0)
+    @port = @server.addr[1]
+    @seen = []
+    @thread = Thread.new do
+      loop do
+        s = @server.accept
+        line = s.gets
+        h = {}
+        while (l = s.gets) && l != "\r\n"
+          k, v = l.split(":", 2)
+          h[k.downcase] = v.strip
+        end
+        raw = s.read(h["content-length"].to_i).to_s
+        @seen << { "method" => line.split[0], "path" => line.split[1] }.merge(raw.empty? ? {} : { "body" => JSON.parse(raw) })
+        r = responses.shift || { "status" => 200, "body" => {} }
+        body = JSON.generate(r["body"])
+        extra = (r["headers"] || {}).map { |k, v| "#{k}: #{v}\r\n" }.join
+        s.write("HTTP/1.1 #{r['status']} X\r\ncontent-length: #{body.bytesize}\r\n#{extra}connection: close\r\n\r\n#{body}")
+        s.close
+      end
+    end
+  end
+
+  def close
+    @thread.kill
+    @server.close
+  end
+end
+
+class ConsentConformanceTest < Minitest::Test
+  DOC = JSON.parse(File.read(FIXTURE))
+
+  def client(edge) = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+
+  DOC["consentErrors"]["cases"].each do |c|
+    define_method("test_consent_errors_#{c['name'].gsub(/\W+/, '_')}") do
+      edge = ScriptedEdge.new(c["responses"].map(&:dup))
+      begin
+        e = assert_raises(Bivrotha::Error) { client(edge).revoke(c["call"]["subject"], erase: c["call"]["erase"]) }
+        assert_equal [c["error"]["status"], c["error"]["code"]], [e.status, e.code]
+        assert_includes e.message, c["error"]["message"] if c["error"]["message"]
+        assert_equal c["error"]["retryAfter"], e.retry_after if c["error"]["retryAfter"]
+        assert_equal c["requests"], edge.seen.size
+        assert_equal c["request"], edge.seen[0]
+      ensure
+        edge.close
+      end
+    end
+  end
+
+  DOC["consentGet"]["cases"].each do |c|
+    define_method("test_consent_get_#{c['name'].gsub(/\W+/, '_')}") do
+      edge = ScriptedEdge.new([{ "status" => c["status"], "body" => c["response"] }])
+      begin
+        assert_equal c["result"], client(edge).consent_get(c["call"]["subject"])
+        assert_equal [c["request"]], edge.seen
+      ensure
+        edge.close
+      end
     end
   end
 end
