@@ -16,4 +16,15 @@ class ErrorTest < Minitest::Test
     assert_equal "http_503", e.code
     assert e.retryable?
   end
+
+  def test_retryable_and_retry_after_come_from_the_body
+    e = Bivrotha::Error.new(429, '{"error":"rate_limited","retryable":true,"retryAfter":12}')
+    assert e.retryable?
+    assert_equal 12, e.retry_after
+    refute Bivrotha::Error.new(503, '{"error":"profile_unavailable","retryable":false}').retryable?
+    assert Bivrotha::Error.new(400, '{"error":"x","retryable":true}').retryable?
+    old = Bivrotha::Error.new(502, '{"error":"upstream_error"}')
+    assert old.retryable?
+    assert_nil old.retry_after
+  end
 end
