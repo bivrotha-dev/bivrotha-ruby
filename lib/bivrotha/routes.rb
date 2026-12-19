@@ -32,5 +32,6 @@ module Bivrotha
     SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     CONSENT = "/v1/consent/{subject}"
     EVENT_FATES = "/v1/events/fates"
+    WHOAMI = "/v1/whoami"
   end
 end
