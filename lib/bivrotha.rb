@@ -32,9 +32,9 @@ module Bivrotha
 
   # Raised for non-retryable (or exhausted) HTTP failures.
   # code, message, fields, request_id and docs come from the API error shape
-  # {error, message, fields:[{path, rule}], requestId, docs}.
+  # {error, message, fields:[{path, rule}], requestId, docs, retryable, retryAfter}.
   class Error < StandardError
-    attr_reader :status, :body, :code, :fields, :request_id, :docs
+    attr_reader :status, :body, :code, :fields, :request_id, :docs, :retry_after
 
     def initialize(status, body)
       j = begin
@@ -49,11 +49,16 @@ module Bivrotha
       @fields = Array(j["fields"]).select { |f| f.is_a?(Hash) && f.key?("path") }
       @request_id = j["requestId"]
       @docs = j["docs"]
+      @body_retryable = [true, false].include?(j["retryable"]) ? j["retryable"] : nil
+      @retry_after = j["retryAfter"].is_a?(Numeric) && j["retryAfter"].positive? ? j["retryAfter"].ceil : nil
       msg = j["message"] || body.to_s[0, 500]
       super("bivrotha: http #{status} #{@code}: #{msg.to_s.empty? ? @code : msg}")
     end
 
+    # The body's retryable when the server sent it, else true for 408, 429 and 5xx.
     def retryable?
+      return @body_retryable unless @body_retryable.nil?
+
       [408, 429].include?(status) || status >= 500
     end
 
@@ -581,6 +586,7 @@ module Bivrotha
       attempt = 0
       loop do
         last = attempt >= @retries
+        wait = 0
         begin
           h = auth_headers
           h["content-type"] = "application/json" if payload
@@ -590,9 +596,12 @@ module Bivrotha
           raise if last
         else
           return raw.empty? || status == 204 ? nil : JSON.parse(raw) if status < 300
-          raise Error.from_response(status, raw) if !(status == 429 || status >= 500) || last
+          err = Error.from_response(status, raw)
+          raise err if !err.retryable? || last
+
+          wait = err.retry_after || 0
         end
-        @sleep.call(rand * [5.0, 0.1 * (2**attempt)].min)
+        @sleep.call([wait, rand * [5.0, 0.1 * (2**attempt)].min].max)
         attempt += 1
       end
     end
