@@ -4,6 +4,7 @@
 #
 # Consent is fail-closed: nothing is sent until set_consent is called, and only
 # events whose purpose is granted leave the process.
+require "digest"
 require "json"
 require "net/http"
 require "securerandom"
@@ -34,7 +35,9 @@ module Bivrotha
   # code, message, fields, request_id and docs come from the API error shape
   # {error, message, fields:[{path, rule}], requestId, docs, retryable, retryAfter}.
   class Error < StandardError
-    attr_reader :status, :body, :code, :fields, :request_id, :docs, :retry_after
+    attr_reader :status, :body, :code, :fields, :request_id, :docs
+    # Seconds to wait before trying again: the Retry-After header, else the body's retryAfter; nil when neither.
+    attr_accessor :retry_after
 
     def initialize(status, body)
       j = begin
@@ -57,17 +60,19 @@ module Bivrotha
 
     # The body's retryable when the server sent it, else true for 408, 429 and 5xx.
     def retryable?
+      return false if code == "erase_rate_limited" # the hourly erase budget does not refill by retrying
       return @body_retryable unless @body_retryable.nil?
 
       [408, 429].include?(status) || status >= 500
     end
 
     # The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden).
-    def self.from_response(status, body)
+    def self.from_response(status, body, retry_after = nil)
       e = new(status, body)
       return PlanUpgradeRequired.new(status, body) if e.code == "plan_upgrade_required"
       return InvalidCursor.new(status, body) if status == 400 && e.fields.any? { |f| f["rule"] == "invalid_cursor" }
 
+      e.retry_after = retry_after.to_i if retry_after.to_s.strip.match?(/\A\d+\z/)
       e
     end
   end
@@ -102,6 +107,87 @@ module Bivrotha
       out["phone"] = d.start_with?("+") ? "+#{d[1..].delete('+')}" : d
     end
     out
+  end
+
+  # Deterministic event ids (EV-18): the same facts give the same id in every SDK, so a fact reported by
+  # two systems (or re-run) is one event. Vectors: sdk/conformance.json, section eventIdFrom.
+  module EventId
+    DNS_NAMESPACE = ["6ba7b8109dad11d180b400c04fd430c8"].pack("H*")
+
+    # RFC 4122 version 5: SHA-1 of the namespace bytes followed by the name.
+    def self.uuid5(namespace, name)
+      b = Digest::SHA1.digest(namespace + name.encode(Encoding::UTF_8).b)[0, 16].bytes
+      b[6] = (b[6] & 0x0f) | 0x50
+      b[8] = (b[8] & 0x3f) | 0x80
+      b.pack("C*")
+    end
+
+    # A UUIDv5 whose namespace is UUIDv5(DNS namespace, namespace) and whose name is the parts joined with
+    # U+001F. Use the ids of the fact itself as the parts: event_id_from("orders", "shop-1", "o-1").
+    # Parts must not contain U+001F.
+    def event_id_from(namespace, *parts)
+      raise ArgumentError, "event_id_from: namespace must be a non-empty string" unless namespace.is_a?(String) && !namespace.empty?
+
+      h = EventId.uuid5(EventId.uuid5(DNS_NAMESPACE, namespace), parts.map(&:to_s).join("\u001F")).unpack1("H*")
+      "#{h[0, 8]}-#{h[8, 4]}-#{h[12, 4]}-#{h[16, 4]}-#{h[20, 12]}"
+    end
+  end
+  extend EventId
+
+  # W3C trace context (DX-107). The edge keeps a valid `traceparent` beside the event's receipt and drops an
+  # invalid one with a warning, so the SDK sends only values that pass the same check.
+  module Trace
+    TRACEPARENT = /\A[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}\z/
+
+    # The traceparent when it is valid W3C trace context (lowercase hex, version not ff, ids not all zero), else nil.
+    def valid_traceparent(value)
+      m = value.is_a?(String) ? TRACEPARENT.match(value) : nil
+      return nil if m.nil? || value.start_with?("ff-") || m[1].count("0") == 32 || m[2].count("0") == 16
+
+      value
+    end
+  end
+  extend Trace
+
+  # One event of a write's answer: status, and on a duplicate what it repeats (payload_matches is false when
+  # the first body stays and yours was ignored; nil when the first body is unknown).
+  class Receipt
+    def initialize(hash) = @h = hash || {}
+
+    def [](key) = @h[key.to_s]
+    def to_h = @h
+    def status = @h["status"]
+    def reason = @h["reason"]
+    def duplicate_of = @h["duplicateOf"]
+    def first_received_at = @h["firstReceivedAt"]
+    def payload_matches = @h["payloadMatches"]
+  end
+
+  # The 202 body of a write route. replayed: every event was a duplicate (a retry of a request that already
+  # landed); payload_mismatches: duplicates whose body differs from the first one.
+  class Receipts
+    def initialize(hash) = @h = hash.is_a?(Hash) ? hash : {}
+
+    def [](key) = @h[key.to_s]
+    def to_h = @h
+    def replayed = @h["replayed"] == true
+    def payload_mismatches = @h["payloadMismatches"].to_i
+    def events = Array(@h["events"]).map { |e| Receipt.new(e) }
+  end
+
+  # What batch returns: the number of events sent (to_i, and == an Integer) and the edge's receipts.
+  class BatchResult
+    attr_reader :sent, :receipts
+
+    def initialize(sent, receipts)
+      @sent = sent
+      @receipts = Receipts.new(receipts)
+    end
+
+    def to_i = @sent
+    def ==(other) = other.is_a?(Integer) ? @sent == other : (other.is_a?(BatchResult) && sent == other.sent && receipts.to_h == other.receipts.to_h)
+    def replayed = receipts.replayed
+    def payload_mismatches = receipts.payload_mismatches
   end
 
   # UUIDv7 (the edge requires v7 event ids).
@@ -152,30 +238,66 @@ module Bivrotha
 
     # Returns false (nothing on the wire) when the purpose is not consented.
     # The idempotency key is generated once and reused across retries.
-    def track(event, props: {}, subject: {}, purpose: DEFAULT_PURPOSE)
+    # event_id: a deterministic id (event_id_from) instead of a fresh UUIDv7. traceparent: W3C trace context
+    # for this event; sent only when valid, else the request's (with_request) is used.
+    def track(event, props: {}, subject: {}, purpose: DEFAULT_PURPOSE, traceparent: nil, event_id: nil)
       return false unless allowed?(purpose)
 
-      id = Bivrotha.uuid7
-      deliver(Routes::EVENTS, envelope(id, event, props, subject, purpose), id)
+      id = event_id || Bivrotha.uuid7
+      deliver(Routes::EVENTS, envelope(id, event, props, subject, purpose, nil, traceparent), id)
       true
     end
 
-    # Each item: { event:, props:, subject:, purpose: }. Sends only consented events; returns how many.
-    def batch(events)
+    # Attaches the incoming request's W3C `traceparent` to every event tracked inside the block (on this
+    # thread or fiber); a per-event traceparent wins. An invalid header is ignored.
+    def with_request(traceparent: nil)
+      prev = Thread.current[:bivrotha_traceparent]
+      Thread.current[:bivrotha_traceparent] = Bivrotha.valid_traceparent(traceparent)
+      yield self
+    ensure
+      Thread.current[:bivrotha_traceparent] = prev
+    end
+
+    # Each item: { event:, props:, subject:, purpose:, traceparent: }. Sends only consented events.
+    # defaults: fields the events share, sent once (EV-20): subject, purposes, context, sentAt, consentRef,
+    # provenance, test; the edge applies them to each event that lacks them.
+    # Returns a BatchResult: to_i / == the number sent, plus replayed and payload_mismatches from the receipts.
+    def batch(events, defaults: nil, atomic: false)
       items = events.map { |e| e.transform_keys(&:to_s) }.select { |e| allowed?(e["purpose"]) }
-                    .map { |e| envelope(Bivrotha.uuid7, e["event"], e["props"], e["subject"], e["purpose"]) }
-      deliver(Routes::BATCH, { "events" => items }, Bivrotha.uuid7) unless items.empty?
-      items.size
+                    .map { |e| envelope(Bivrotha.uuid7, e["event"], e["props"], e["subject"], e["purpose"], nil, e["traceparent"]) }
+      return BatchResult.new(0, nil) if items.empty?
+
+      body = { "events" => items }
+      body["defaults"] = defaults if defaults
+      BatchResult.new(items.size, deliver(Routes::BATCH + (atomic ? "?atomic=1" : ""), body, Bivrotha.uuid7))
+    end
+
+    # Joins many anonymous ids to accounts (POST /v1/alias/batch), 1000 pairs per request (longer lists are
+    # chunked, `index` counting over the whole list). Pairs: { anonymous_id:, account_id:, observed_at: } with
+    # observed_at a Time or RFC 3339 string. Each pair is answered on its own: {"results", "counts", "dryRun"}.
+    # dry_run: true changes nothing. Needs personalization consent like alias: nil without it, nothing sent.
+    def alias_batch(pairs, dry_run: false, purpose: "personalization")
+      return nil unless allowed?(purpose)
+
+      out = { "results" => [], "counts" => %w[merged linked noop denied conflict frozen invalid].to_h { [_1, 0] }, "dryRun" => dry_run }
+      pairs.each_slice(1000).with_index do |chunk, n|
+        body = { "pairs" => chunk.map { |p| alias_pair(p) } }
+        body["dryRun"] = true if dry_run
+        r = send_request(:post, Routes::ALIAS_BATCH, body)
+        out["results"].concat(r["results"].map { |x| x.merge("index" => x["index"] + n * 1000) })
+        (r["counts"] || {}).each { |k, v| out["counts"][k] = out["counts"].fetch(k, 0) + v }
+      end
+      out
     end
 
     # Sends the normalised raw contact over TLS; the edge tokenises it.
-    def identify(account_id: nil, anonymous_id: nil, contact: nil, traits: {}, purpose: DEFAULT_PURPOSE)
+    def identify(account_id: nil, anonymous_id: nil, contact: nil, traits: {}, purpose: DEFAULT_PURPOSE, traceparent: nil)
       return false unless allowed?(purpose)
 
       ids = Bivrotha.normalize_contact(contact || {}).map { |k, v| { "kind" => k, "value" => v } }
       id = Bivrotha.uuid7
       deliver(Routes::IDENTIFY,
-              envelope(id, "identify", traits, { accountId: account_id, anonymousId: anonymous_id }, purpose, ids), id)
+              envelope(id, "identify", traits, { accountId: account_id, anonymousId: anonymous_id }, purpose, ids, traceparent), id)
       true
     end
 
@@ -187,6 +309,19 @@ module Bivrotha
       body["erase"] = true if erase
       send_request(:post, Routes::CONSENT_REVOKE, body, Bivrotha.uuid7)
     end
+
+    # Stored consent of the person the subject belongs to (all linked ids): {"subject", "ids", "found",
+    # "purposes", "denied", "answers", "receipts"}.
+    def consent_get(subject) = send_request(:get, subject_path(Routes::CONSENT, subject))
+
+    # GET /consent/tombstones: the erase tombstone of a subject (active or lifted).
+    def get_tombstone(subject) = send_request(:get, mgmt("/consent/tombstones", subject: subject))
+
+    # DELETE /consent/tombstones: lifts the tombstone; the reason is kept in the audit log.
+    def lift_tombstone(subject, reason:) = send_request(:delete, mgmt("/consent/tombstones", subject: subject), { "reason" => reason })
+
+    # Management jobs: list, get, cancel, wait.
+    def jobs = Jobs.new(self)
 
     # Replays the offline outbox in order; stops at the first transient failure. A permanent 4xx
     # drops that entry. Returns how many entries are still waiting.
@@ -546,7 +681,7 @@ module Bivrotha
     # idempotency key, so a replay never double-counts) instead of raised.
     def deliver(path, body, idem)
       begin
-        send_request(:post, path, body, idem)
+        answer = send_request(:post, path, body, idem)
       rescue Error, SystemCallError, IOError, Timeout::Error, SocketError => e
         raise if @outbox.nil? || (e.is_a?(Error) && !e.retryable?)
 
@@ -556,6 +691,7 @@ module Bivrotha
         return
       end
       flush_offline
+      answer
     end
     def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
@@ -564,21 +700,33 @@ module Bivrotha
       @mutex.synchronize { !@consent.nil? && @consent.include?(p) }
     end
 
-    # Proto-JSON event.v1.Envelope. The scoped id falls back to anonymous/account id, then the event id.
-    def envelope(id, name, props, subject, purpose, ids = nil)
+    # Proto-JSON event.v1.Envelope.
+    def alias_pair(pair)
+      p = pair.transform_keys(&:to_s)
+      at = p["observed_at"] || p["observedAt"]
+      out = { "anonymousId" => p["anonymous_id"] || p["anonymousId"], "accountId" => p["account_id"] || p["accountId"] }
+      out["observedAt"] = at.respond_to?(:utc) ? at.utc.strftime("%Y-%m-%dT%H:%M:%S.%LZ") : at unless at.nil?
+      out
+    end
+
+    def envelope(id, name, props, subject, purpose, ids = nil, traceparent = nil)
       s = (subject || {}).transform_keys(&:to_s)
       purpose = blank?(purpose) ? DEFAULT_PURPOSE : purpose.to_s
       acct = s["accountId"]
-      wire = { "propertyIdScoped" => [s["anonymousId"], acct, id].find { |v| !blank?(v) } }
+      # The anonymous id only when there is one: with accountId alone the edge stores the event under the
+      # account, and an event id never stands in for a subject.
+      wire = {}
+      wire["propertyIdScoped"] = s["anonymousId"] unless blank?(s["anonymousId"])
       wire["accountId"] = acct unless blank?(acct)
       wire["identifiers"] = ids unless blank?(ids)
+      tp = Bivrotha.valid_traceparent(traceparent) || Thread.current[:bivrotha_traceparent]
       {
         "eventId" => id, "eventName" => name, "schemaVersion" => 1,
         "occurredAt" => Time.now.utc.strftime("%Y-%m-%dT%H:%M:%S.%LZ"),
         "subject" => wire, "purposes" => [PURPOSES.fetch(purpose, purpose)],
         "attributes" => props || {},
         "provenance" => { "sdk" => "bivrotha-ruby", "sdkVersion" => VERSION }
-      }
+      }.merge(tp ? { "traceparent" => tp } : {})
     end
 
     def send_request(method, path, body = nil, idem = nil)
@@ -591,12 +739,13 @@ module Bivrotha
           h = auth_headers
           h["content-type"] = "application/json" if payload
           h["idempotency-key"] = idem if idem
-          status, raw = http(method, path.start_with?("http://", "https://") ? path : @base + path, payload, h)
+          status, raw, _etag, retry_after = http(method, path.start_with?("http://", "https://") ? path : @base + path, payload, h)
         rescue SystemCallError, IOError, Timeout::Error, SocketError
           raise if last
         else
           return raw.empty? || status == 204 ? nil : JSON.parse(raw) if status < 300
-          err = Error.from_response(status, raw)
+
+          err = Error.from_response(status, raw, retry_after)
           raise err if !err.retryable? || last
 
           wait = err.retry_after || 0
@@ -614,7 +763,7 @@ module Bivrotha
       req.body = payload if payload
       res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
                                                 open_timeout: @timeout, read_timeout: @timeout) { |h| h.request(req) }
-      [res.code.to_i, res.body.to_s, res["etag"].to_s]
+      [res.code.to_i, res.body.to_s, res["etag"].to_s, res["retry-after"]]
     end
   end
 
@@ -645,5 +794,39 @@ module Bivrotha
     private
 
     def req(method, path, q = {}, body = nil) = @c.send(:send_request, method, @c.send(:mgmt, path, q), body)
+  end
+
+  # Long-running management operations (imports, exports, bulk requests): /jobs.
+  class Jobs
+    def initialize(client) = @c = client
+
+    # One page, newest first: {"items", "total", "nextCursor"}; pass nextCursor back as cursor.
+    def list(kind: nil, status: nil, limit: nil, cursor: nil)
+      req(:get, "/jobs", { kind: kind, status: status, limit: limit, cursor: cursor })
+    end
+
+    def get(id) = req(:get, "/jobs/#{URI.encode_uri_component(id)}")
+
+    # Cancels a queued or running job; 409 conflict when it has already ended.
+    def cancel(id) = req(:post, "/jobs/#{URI.encode_uri_component(id)}/cancel")
+
+    # Polls until the job has ended and returns it (succeeded, failed or cancelled: check "status").
+    # Raises Error code job_wait_timeout (status 0) after timeout_ms; the job keeps running.
+    def wait(id, timeout_ms: 300_000, interval_ms: 2000)
+      until_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (timeout_ms / 1000.0)
+      loop do
+        job = get(id)
+        return job unless %w[queued running].include?(job["status"])
+
+        left = until_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Error.new(0, JSON.generate({ "error" => "job_wait_timeout", "message" => "job #{id} is still #{job['status']}" })) if left <= 0
+
+        @c.instance_variable_get(:@sleep).call([interval_ms / 1000.0, left].min)
+      end
+    end
+
+    private
+
+    def req(method, path, q = {}) = @c.send(:send_request, method, @c.send(:mgmt, path, q))
   end
 end

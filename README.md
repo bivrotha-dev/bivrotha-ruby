@@ -37,15 +37,20 @@ retried (3 times, jittered backoff, same idempotency key) before the error is ra
 | `set_consent(purposes)`                                                                             |                                       | Granted purposes; nothing is sent before this                                                                                                                      |
 | `track(event, props:, subject:, purpose:)`                                                          | `POST /v1/events`                     | `true` if sent, `false` if the purpose is not granted                                                                                                              |
 | `batch(events)`                                                                                     | `POST /v1/batch`                      | Events whose purpose is not granted are dropped; returns the number sent                                                                                           |
+| `batch(events, defaults: nil, atomic: false)` | `POST /v1/batch` | Like above; `defaults:` are fields shared by the batch (sent once). Returns a `BatchResult`: `to_i`/`== n` events sent, `replayed`, `payload_mismatches`, `receipts.events` (`duplicate_of`, `first_received_at`, `payload_matches`) |
+| `alias_batch(pairs, dry_run: false)` | `POST /v1/alias/batch` | `pairs`: `{ anonymous_id:, account_id:, observed_at: }`; 1000 per request; per-pair status; `nil` without personalization consent |
+| `Bivrotha.event_id_from(ns, *parts)` | - | Deterministic UUIDv5 id; pass it as `track(..., event_id:)` so a fact reported twice is one event |
+| `track(..., traceparent:)`, `with_request(traceparent: header) { ... }` | - | W3C trace context on the event; invalid values are never sent |
 | `identify(account_id:, anonymous_id:, contact:, traits:, purpose:)`                                 | `POST /v1/identify`                   | Email and phone are normalised; the edge tokenises them                                                                                                            |
 | `features(subject, patterns, purpose)`                                                              | `GET /v1/profiles/{subject}/features` |                                                                                                                                                                    |
 | `recommend(slot:, catalog:, subject:, limit:, purpose:, **body)`                                    | `POST /v1/recommend`                  | The one recommend body; extra keywords (`strategy:`, `itemId:`, `candidateIds:`, `filters:`, `rules:`) are sent as-is                                              |
 | `flag(key, subject, segments:, traits:, fallback:)`, `flag_value`, `flag_decision`, `refresh_flags` | `GET /v1/flags`                       | Local evaluation (ruleset v2), re-read every `flags_ttl:` (30 s) with the ETag; needs the `personalization` purpose; one `$exposure` per subject, flag and variant |
 | `revoke(subject, purposes:, erase:)`                                                                | `POST /v1/consent/revoke`             | Withdraws purposes (all when `nil`); `erase: true` also deletes raw events                                                                                         |
+| `consent_get(subject)`                                                                              | `GET /v1/consent/{subject}`           | Stored consent of the person (all linked ids): `purposes`, `denied`, `answers`, `receipts`                                                                         |
 | `flush_offline`                                                                                     |                                       | With `offline_dir:`, sends that fail transiently wait in an outbox there and replay in order (also after the next successful send)                                 |
 | `token_url:`                                                                                        |                                       | Client-credentials endpoint, default `https://app.bivrotha.com/api/oauth/token`                                                                                    |
 
-Errors raise `Bivrotha::Error` (`status`, `code`, `fields`, `request_id`); typed subclasses:
+Errors raise `Bivrotha::Error` (`status`, `code`, `fields`, `request_id`, `retry_after`; a 429 `erase_rate_limited` is raised at once); typed subclasses:
 `Bivrotha::PlanUpgradeRequired` (402; `required_plan`, `feature`) and `Bivrotha::InvalidCursor`
 (`code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only`.
 
@@ -64,6 +69,7 @@ client.aspects.clear_override("demographics.age_band")
 client.paginate("/audiences", { sort: "-createdAt" }).first(10)        # any management list
 client.billing["devLookups"]                                            # {used, limit}
 client.install_vocabulary("v1", merge: true)
+client.jobs.wait(job_id)                                                # also jobs.list / get / cancel
 ```
 
 ## Compatibility and support

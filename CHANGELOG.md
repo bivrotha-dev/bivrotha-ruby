@@ -4,9 +4,24 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- `client.jobs` (`list`, `get`, `cancel`, `wait`): management jobs; `wait` raises `job_wait_timeout`.
+- `consent_get(subject)`: stored consent of the person the subject belongs to.
+- `get_tombstone` and `lift_tombstone(subject, reason:)`.
+- `Error#retry_after` (seconds): a 429 `erase_rate_limited` is raised at once, not retried.
+- `alias_batch(pairs, dry_run:)` (`POST /v1/alias/batch`): per-pair status, `observed_at`, 1000 pairs per request; `nil` without personalization consent.
+- `Bivrotha.event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); `track(event_id:)` sends one.
+- `batch` takes `defaults:` (fields shared by the batch, sent once) and `atomic:`, and returns a `BatchResult` (still `== ` the number sent) with `replayed` and `payload_mismatches`; `receipts.events` give `duplicate_of`, `first_received_at` and `payload_matches` of a duplicate.
+- W3C trace context (DX-107): `traceparent:` on `track`, `identify` and batch items, and `with_request(traceparent:)` for the incoming request's header; only a valid value is sent (`Bivrotha.valid_traceparent`).
+
 ### Changed
 
 - Warns once when the `api_key` does not start with `bvk_` (`expected a bvk_ secret key`). The key is never printed.
+
+### Fixed
+
+- A subject with only an `accountId` is sent as `{accountId}`; no event id stands in for an anonymous id.
 
 ## [0.4.1] - 2026-12-19
 
@@ -25,7 +40,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - Typed errors, subclasses of `Bivrotha::Error`: `PlanUpgradeRequired` (402, `required_plan`,
   `feature`) and `InvalidCursor` (`code == "invalid_cursor"`). A 403 keeps its code
   (`server_only`, `forbidden`), lookalike calls included.
-
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
   docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
@@ -36,7 +50,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `Bivrotha::Client.new` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and
   `BIVROTHA_PROPERTY_ID` when unset (`NET_*` still work); `Bivrotha.env_default(name)`.
-
 - `profile` (include, keys, explain), `get/set/clear_preferences`, `alias` (merge result),
   `event_fate`, `recent_events`, `changes` and `change_stream` (SSE, `names: "legacy"`).
 - `features` sends `keys=`; routes come from the generated `Routes` module.
