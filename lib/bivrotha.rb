@@ -35,6 +35,8 @@ module Bivrotha
   # {error, message, fields:[{path, rule}], requestId, docs}.
   class Error < StandardError
     attr_reader :status, :body, :code, :fields, :request_id, :docs
+    # Seconds from the Retry-After header of a 429 (nil when absent).
+    attr_accessor :retry_after
 
     def initialize(status, body)
       j = begin
@@ -54,15 +56,18 @@ module Bivrotha
     end
 
     def retryable?
+      return false if code == "erase_rate_limited" # the hourly erase budget does not refill by retrying
+
       [408, 429].include?(status) || status >= 500
     end
 
     # The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden).
-    def self.from_response(status, body)
+    def self.from_response(status, body, retry_after = nil)
       e = new(status, body)
       return PlanUpgradeRequired.new(status, body) if e.code == "plan_upgrade_required"
       return InvalidCursor.new(status, body) if status == 400 && e.fields.any? { |f| f["rule"] == "invalid_cursor" }
 
+      e.retry_after = retry_after.to_i if retry_after.to_s.strip.match?(/\A\d+\z/)
       e
     end
   end
@@ -180,6 +185,19 @@ module Bivrotha
       body["erase"] = true if erase
       send_request(:post, Routes::CONSENT_REVOKE, body, Bivrotha.uuid7)
     end
+
+    # Stored consent of the person the subject belongs to (all linked ids): {"subject", "ids", "found",
+    # "purposes", "denied", "answers", "receipts"}.
+    def consent_get(subject) = send_request(:get, subject_path(Routes::CONSENT, subject))
+
+    # GET /consent/tombstones: the erase tombstone of a subject (active or lifted).
+    def get_tombstone(subject) = send_request(:get, mgmt("/consent/tombstones", subject: subject))
+
+    # DELETE /consent/tombstones: lifts the tombstone; the reason is kept in the audit log.
+    def lift_tombstone(subject, reason:) = send_request(:delete, mgmt("/consent/tombstones", subject: subject), { "reason" => reason })
+
+    # Management jobs: list, get, cancel, wait.
+    def jobs = Jobs.new(self)
 
     # Replays the offline outbox in order; stops at the first transient failure. A permanent 4xx
     # drops that entry. Returns how many entries are still waiting.
@@ -557,12 +575,15 @@ module Bivrotha
       @mutex.synchronize { !@consent.nil? && @consent.include?(p) }
     end
 
-    # Proto-JSON event.v1.Envelope. The scoped id falls back to anonymous/account id, then the event id.
+    # Proto-JSON event.v1.Envelope.
     def envelope(id, name, props, subject, purpose, ids = nil)
       s = (subject || {}).transform_keys(&:to_s)
       purpose = blank?(purpose) ? DEFAULT_PURPOSE : purpose.to_s
       acct = s["accountId"]
-      wire = { "propertyIdScoped" => [s["anonymousId"], acct, id].find { |v| !blank?(v) } }
+      # The anonymous id only when there is one: with accountId alone the edge stores the event under the
+      # account, and an event id never stands in for a subject.
+      wire = {}
+      wire["propertyIdScoped"] = s["anonymousId"] unless blank?(s["anonymousId"])
       wire["accountId"] = acct unless blank?(acct)
       wire["identifiers"] = ids unless blank?(ids)
       {
@@ -583,14 +604,17 @@ module Bivrotha
           h = auth_headers
           h["content-type"] = "application/json" if payload
           h["idempotency-key"] = idem if idem
-          status, raw = http(method, path.start_with?("http://", "https://") ? path : @base + path, payload, h)
+          status, raw, _etag, retry_after = http(method, path.start_with?("http://", "https://") ? path : @base + path, payload, h)
         rescue SystemCallError, IOError, Timeout::Error, SocketError
           raise if last
         else
           return raw.empty? || status == 204 ? nil : JSON.parse(raw) if status < 300
-          raise Error.from_response(status, raw) if !(status == 429 || status >= 500) || last
+
+          err = Error.from_response(status, raw, retry_after)
+          raise err if !(status == 429 || status >= 500) || !err.retryable? || last
         end
-        @sleep.call(rand * [5.0, 0.1 * (2**attempt)].min)
+        @sleep.call([rand * [5.0, 0.1 * (2**attempt)].min, err&.retry_after.to_i].max)
+        err = nil
         attempt += 1
       end
     end
@@ -603,7 +627,7 @@ module Bivrotha
       req.body = payload if payload
       res = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
                                                 open_timeout: @timeout, read_timeout: @timeout) { |h| h.request(req) }
-      [res.code.to_i, res.body.to_s, res["etag"].to_s]
+      [res.code.to_i, res.body.to_s, res["etag"].to_s, res["retry-after"]]
     end
   end
 
@@ -634,5 +658,39 @@ module Bivrotha
     private
 
     def req(method, path, q = {}, body = nil) = @c.send(:send_request, method, @c.send(:mgmt, path, q), body)
+  end
+
+  # Long-running management operations (imports, exports, bulk requests): /jobs.
+  class Jobs
+    def initialize(client) = @c = client
+
+    # One page, newest first: {"items", "total", "nextCursor"}; pass nextCursor back as cursor.
+    def list(kind: nil, status: nil, limit: nil, cursor: nil)
+      req(:get, "/jobs", { kind: kind, status: status, limit: limit, cursor: cursor })
+    end
+
+    def get(id) = req(:get, "/jobs/#{URI.encode_uri_component(id)}")
+
+    # Cancels a queued or running job; 409 conflict when it has already ended.
+    def cancel(id) = req(:post, "/jobs/#{URI.encode_uri_component(id)}/cancel")
+
+    # Polls until the job has ended and returns it (succeeded, failed or cancelled: check "status").
+    # Raises Error code job_wait_timeout (status 0) after timeout_ms; the job keeps running.
+    def wait(id, timeout_ms: 300_000, interval_ms: 2000)
+      until_at = Process.clock_gettime(Process::CLOCK_MONOTONIC) + (timeout_ms / 1000.0)
+      loop do
+        job = get(id)
+        return job unless %w[queued running].include?(job["status"])
+
+        left = until_at - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise Error.new(0, JSON.generate({ "error" => "job_wait_timeout", "message" => "job #{id} is still #{job['status']}" })) if left <= 0
+
+        @c.instance_variable_get(:@sleep).call([interval_ms / 1000.0, left].min)
+      end
+    end
+
+    private
+
+    def req(method, path, q = {}) = @c.send(:send_request, method, @c.send(:mgmt, path, q))
   end
 end
