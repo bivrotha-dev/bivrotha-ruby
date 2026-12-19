@@ -40,7 +40,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - Typed errors, subclasses of `Bivrotha::Error`: `PlanUpgradeRequired` (402, `required_plan`,
   `feature`) and `InvalidCursor` (`code == "invalid_cursor"`). A 403 keeps its code
   (`server_only`, `forbidden`), lookalike calls included.
-
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
   docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
@@ -51,7 +50,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `Bivrotha::Client.new` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and
   `BIVROTHA_PROPERTY_ID` when unset (`NET_*` still work); `Bivrotha.env_default(name)`.
-
 - `profile` (include, keys, explain), `get/set/clear_preferences`, `alias` (merge result),
   `event_fate`, `recent_events`, `changes` and `change_stream` (SSE, `names: "legacy"`).
 - `features` sends `keys=`; routes come from the generated `Routes` module.
