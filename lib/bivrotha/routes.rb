@@ -31,6 +31,7 @@ module Bivrotha
     BULK_IMPORT = "/v1/import"
     SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     CONSENT = "/v1/consent/{subject}"
+    VISITOR_TOKENS_REVOKE = "/v1/visitor-tokens/revoke"
     EVENT_FATES = "/v1/events/fates"
   end
 end
