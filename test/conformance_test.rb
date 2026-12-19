@@ -128,3 +128,53 @@ class ConformanceTest < Minitest::Test
     srv&.close
   end
 end
+
+# The management section: /api/v1 on the token URL's host, stubbed at the HTTP layer.
+class ManagementConformanceTest < Minitest::Test
+  def run_op(cl, call)
+    a = cl.aspects
+    pick = ->(*ks) { ks.to_h { [_1, call[_1.to_s]] }.compact }
+    case call["op"]
+    when "aspects.list" then a.list(**pick.(:search, :domain, :sensitivity, :limit, :cursor))
+    when "aspects.all" then a.all(**pick.(:search, :domain, :sensitivity, :limit)).to_a
+    when "aspects.get" then a.get(call["key"], depth: call["depth"])
+    when "aspects.setOverride" then a.set_override(call["key"], call["override"])
+    when "aspects.clearOverride" then a.clear_override(call["key"])
+    when "paginate"
+      q = call["query"].dup
+      out = cl.paginate(call["path"], q).to_a
+      assert_equal call["query"], q
+      out
+    when "billing" then cl.billing
+    else cl.install_vocabulary(call.fetch("version", "v1"), merge: call.fetch("merge", false))
+    end
+  end
+
+  JSON.parse(File.read(FIXTURE))["management"]["cases"].each_with_index do |c, i|
+    define_method("test_management_#{i}_#{c["name"].gsub(/\W+/, "_")}") do
+      cl = Bivrotha::Client.new(base_url: "http://edge", api_key: "k", token_url: "http://app/api/oauth/token", sleep: ->(_) {})
+      ex = c["exchanges"].each
+      test = self
+      cl.define_singleton_method(:http) do |m, url, payload, _h|
+        x = ex.next
+        u = URI(url)
+        test.assert_equal [x["request"]["method"], "app", x["request"]["path"]], [m.to_s.upcase, u.host, u.path]
+        test.assert_equal x["request"]["query"], URI.decode_www_form(u.query.to_s).to_h
+        test.assert_equal x["request"]["body"], JSON.parse(payload) if x["request"].key?("body")
+        [x["status"], x["response"].nil? ? "" : JSON.generate(x["response"]), ""]
+      end
+      if c["error"]
+        e = assert_raises(Bivrotha::Error) { run_op(cl, c["call"]) }
+        assert_equal [c["error"]["status"], c["error"]["code"]], [e.status, e.code]
+        if c["error"]["requiredPlan"]
+          assert_kind_of Bivrotha::PlanUpgradeRequired, e
+          assert_equal [c["error"]["requiredPlan"], c["error"]["feature"]], [e.required_plan, e.feature]
+        end
+      else
+        got = run_op(cl, c["call"])
+        c["result"].nil? ? assert_nil(got) : assert_equal(c["result"], got)
+      end
+      assert_raises(StopIteration) { ex.next }
+    end
+  end
+end

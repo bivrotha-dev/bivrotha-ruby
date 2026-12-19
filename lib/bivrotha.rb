@@ -56,6 +56,35 @@ module Bivrotha
     def retryable?
       [408, 429].include?(status) || status >= 500
     end
+
+    # The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden).
+    def self.from_response(status, body)
+      e = new(status, body)
+      return PlanUpgradeRequired.new(status, body) if e.code == "plan_upgrade_required"
+      return InvalidCursor.new(status, body) if status == 400 && e.fields.any? { |f| f["rule"] == "invalid_cursor" }
+
+      e
+    end
+  end
+
+  # 402 plan_upgrade_required: the org's plan lacks `feature`; `required_plan` includes it.
+  class PlanUpgradeRequired < Error
+    attr_reader :required_plan, :feature
+
+    def initialize(status, body)
+      super
+      j = JSON.parse(body.to_s)
+      @required_plan = j["requiredPlan"]
+      @feature = j["feature"]
+    end
+  end
+
+  # 400 whose fields carry rule invalid_cursor: pass nextCursor back unchanged, with the same sort.
+  class InvalidCursor < Error
+    def initialize(status, body)
+      super
+      @code = "invalid_cursor"
+    end
   end
 
   # Lowercase/trim email, E.164-ish phone. The edge tokenises; nothing is hashed client-side.
@@ -185,7 +214,7 @@ module Bivrotha
         @flags = [@flags[0], @flags[1], @flags[2], now]
         return @flags[0]
       end
-      raise Error.new(status, raw) if status >= 300
+      raise Error.from_response(status, raw) if status >= 300
 
       doc = JSON.parse(raw)
       map = (doc["flags"] || []).to_h { |f| [f["key"], f] }
@@ -309,7 +338,7 @@ module Bivrotha
             get = Net::HTTP::Get.new(uri, auth_headers.merge("accept" => "text/event-stream"))
             h.request(get) do |res|
               code = res.code.to_i
-              raise Error.new(code, res.body.to_s) if code >= 400 && code < 500 && code != 429
+              raise Error.from_response(code, res.body.to_s) if code >= 400 && code < 500 && code != 429
               next if code >= 300
 
               parser = SSE.new
@@ -434,6 +463,33 @@ module Bivrotha
       deleted.nil? ? { "upserted" => upserted } : { "upserted" => upserted, "deleted" => deleted }
     end
 
+    # Every item of a management list ("/audiences", "/aspects", ...) as a lazy Enumerator, fetched page
+    # by page until nextCursor is null. The query (sort, limit, search, filter[field]) is kept, not mutated.
+    def paginate(path, query = {})
+      Enumerator.new do |y|
+        q = query.dup
+        loop do
+          page = send_request(:get, mgmt(path, q)) || {}
+          (page.values_at("items", "rows", "members", "nodes").compact.first || []).each { y << _1 }
+          break if blank?(page["nextCursor"])
+
+          q = q.merge("cursor" => page["nextCursor"])
+        end
+      end
+    end
+
+    # The aspect catalogue: list, all, get, domains, set_override, clear_override.
+    def aspects = Aspects.new(self)
+
+    # GET /billing: plan, period, usage and devLookups {used, limit}.
+    def billing = send_request(:get, mgmt("/billing"))
+
+    # POST /schemas/vocabulary -> {vocabulary, events: [{eventName, status, error?}]}. merge: true also adds
+    # the vocabulary's missing optional fields to events the org already registered.
+    def install_vocabulary(version = "v1", merge: false)
+      send_request(:post, mgmt("/schemas/vocabulary", version: version, merge: merge ? "true" : nil))
+    end
+
     def token
       return @key unless blank?(@key)
 
@@ -531,7 +587,7 @@ module Bivrotha
           raise if last
         else
           return raw.empty? || status == 204 ? nil : JSON.parse(raw) if status < 300
-          raise Error.new(status, raw) if !(status == 429 || status >= 500) || last
+          raise Error.from_response(status, raw) if !(status == 429 || status >= 500) || last
         end
         @sleep.call(rand * [5.0, 0.1 * (2**attempt)].min)
         attempt += 1
@@ -548,5 +604,34 @@ module Bivrotha
                                                 open_timeout: @timeout, read_timeout: @timeout) { |h| h.request(req) }
       [res.code.to_i, res.body.to_s, res["etag"].to_s]
     end
+  end
+
+  # Aspects (/api/v1/aspects) through a Client's management helper.
+  class Aspects
+    def initialize(client) = @c = client
+
+    # One page: {items, total, nextCursor}.
+    def list(search: nil, domain: nil, sensitivity: nil, limit: nil, cursor: nil)
+      req(:get, "/aspects", { search: search, domain: domain, sensitivity: sensitivity, limit: limit, cursor: cursor })
+    end
+
+    # Every matching aspect, paged lazily.
+    def all(search: nil, domain: nil, sensitivity: nil, limit: nil)
+      @c.paginate("/aspects", { search: search, domain: domain, sensitivity: sensitivity, limit: limit }.compact)
+    end
+
+    # One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2).
+    def get(key, depth: nil) = req(:get, "/aspects/#{URI.encode_uri_component(key)}", { depth: depth })
+
+    def domains = req(:get, "/aspects/domains")
+
+    # override: {disabled?, label?, purposes?, explicitConsent?} (nil resets a field).
+    def set_override(key, override) = req(:put, "/aspects/#{URI.encode_uri_component(key)}/override", {}, override)
+
+    def clear_override(key) = req(:delete, "/aspects/#{URI.encode_uri_component(key)}/override")
+
+    private
+
+    def req(method, path, q = {}, body = nil) = @c.send(:send_request, method, @c.send(:mgmt, path, q), body)
   end
 end

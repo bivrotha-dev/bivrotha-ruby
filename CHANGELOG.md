@@ -2,9 +2,17 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-18
 
 ### Added
+
+- Aspects: `client.aspects.list/all/get/domains/set_override/clear_override` (`/api/v1/aspects`).
+- `paginate(path, query)`: an `Enumerator` over every item of any management list, following
+  `nextCursor` lazily and keeping the sort.
+- `billing` (with `devLookups {used, limit}`) and `install_vocabulary(version = "v1", merge: false)`.
+- Typed errors, subclasses of `Bivrotha::Error`: `PlanUpgradeRequired` (402, `required_plan`,
+  `feature`) and `InvalidCursor` (`code == "invalid_cursor"`). A 403 keeps its code
+  (`server_only`, `forbidden`), lookalike calls included.
 
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see

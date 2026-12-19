@@ -45,6 +45,27 @@ retried (3 times, jittered backoff, same idempotency key) before the error is ra
 | `flush_offline`                                                                                     |                                       | With `offline_dir:`, sends that fail transiently wait in an outbox there and replay in order (also after the next successful send)                                 |
 | `token_url:`                                                                                        |                                       | Client-credentials endpoint, default `https://app.bivrotha.com/api/oauth/token`                                                                                    |
 
+Errors raise `Bivrotha::Error` (`status`, `code`, `fields`, `request_id`); typed subclasses:
+`Bivrotha::PlanUpgradeRequired` (402; `required_plan`, `feature`) and `Bivrotha::InvalidCursor`
+(`code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only`.
+
+## Management API
+
+Calls `/api/v1` on the host your `token_url:` points at.
+
+```ruby
+client.aspects.list(search: "age", domain: "demographics", limit: 50)   # {items, total, nextCursor}
+client.aspects.all(domain: "demographics").each { |a| puts a["key"] }   # pages lazily
+client.aspects.get("demographics.age_band", depth: 2)                   # + relations, graph
+client.aspects.domains
+client.aspects.set_override("demographics.age_band", { label: "Age group" })
+client.aspects.clear_override("demographics.age_band")
+
+client.paginate("/audiences", { sort: "-createdAt" }).first(10)        # any management list
+client.billing["devLookups"]                                            # {used, limit}
+client.install_vocabulary("v1", merge: true)
+```
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, retries, UUIDv7 ids, purposes.
