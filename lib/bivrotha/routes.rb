@@ -33,6 +33,9 @@ module Bivrotha
     CONSENT = "/v1/consent/{subject}"
     STATUS = "/v1/status"
     EVENT_FATES = "/v1/events/fates"
+    WHOAMI = "/v1/whoami"
+    PROFILE_WEARERS = "/v1/profiles/{subject}/wearers"
+    PROFILE_WEARER = "/v1/profiles/{subject}/wearers/{wearer}"
     PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
   end
