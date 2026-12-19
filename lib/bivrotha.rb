@@ -122,6 +122,8 @@ module Bivrotha
       @org = org || Bivrotha.env_default("ORG") # sent as ?orgId on management calls
       raise ArgumentError, "api_key or client_id+client_secret required" if blank?(api_key) && (blank?(client_id) || blank?(client_secret))
 
+      # Credential kind by prefix (DX-11): a server SDK takes a bvk_ secret key. Never prints the key.
+      warn "bivrotha: api_key: expected a bvk_ secret key" if !blank?(api_key) && !api_key.start_with?("bvk_")
       @base = base_url.chomp("/")
       @key, @cid, @secret, @property = api_key, client_id, client_secret, property_id
       @retries, @timeout, @sleep = [max_retries, 0].max, timeout, sleep
