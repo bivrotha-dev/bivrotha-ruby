@@ -39,6 +39,7 @@ module Bivrotha
     WHOAMI = "/v1/whoami"
     PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
+    CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
   end
 end
 
