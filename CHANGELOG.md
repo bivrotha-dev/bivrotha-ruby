@@ -2,6 +2,12 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [0.4.1] - 2026-12-19
+
+### Added
+
+- `org:` option (default `BIVROTHA_ORG`) sent as `?orgId` on management calls.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

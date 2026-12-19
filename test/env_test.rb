@@ -32,4 +32,11 @@ class EnvTest < Minitest::Test
     assert_equal "bvk_env", c.instance_variable_get(:@key)
     assert_equal Bivrotha::DEFAULT_EDGE_URL, c.instance_variable_get(:@base)
   end
+
+  def test_org_sent_first_on_management_calls
+    ENV["BIVROTHA_ORG"] = "o1"
+    c = Bivrotha::Client.new(api_key: "k", token_url: "https://m.invalid/api/oauth/token")
+    assert_equal "https://m.invalid/api/v1/catalogs/items/replace?orgId=o1&replaceId=r",
+                 c.send(:mgmt, "/catalogs/items/replace", replaceId: "r")
+  end
 end

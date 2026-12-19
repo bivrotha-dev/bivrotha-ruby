@@ -13,7 +13,7 @@ require_relative "bivrotha/routes"
 require_relative "bivrotha/sse"
 
 module Bivrotha
-  VERSION = "0.4.0"
+  VERSION = "0.4.1"
   DEFAULT_PURPOSE = "analytics"
   # Client credentials are exchanged at the management app, not the edge (C7).
   DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
@@ -115,10 +115,11 @@ module Bivrotha
     def initialize(base_url: nil, api_key: nil, client_id: nil, client_secret: nil,
                    property_id: nil, max_retries: 3, timeout: 10,
                    sleep: ->(s) { Kernel.sleep(s) },
-                   token_url: DEFAULT_TOKEN_URL, flags_ttl: 30, environment: nil, offline_dir: nil)
+                   token_url: DEFAULT_TOKEN_URL, flags_ttl: 30, environment: nil, offline_dir: nil, org: nil)
       base_url ||= Bivrotha.env_default("EDGE_URL") || DEFAULT_EDGE_URL
       api_key ||= Bivrotha.env_default("API_KEY") if blank?(client_id)
       property_id ||= Bivrotha.env_default("PROPERTY_ID")
+      @org = org || Bivrotha.env_default("ORG") # sent as ?orgId on management calls
       raise ArgumentError, "api_key or client_id+client_secret required" if blank?(api_key) && (blank?(client_id) || blank?(client_secret))
 
       @base = base_url.chomp("/")
@@ -442,7 +443,7 @@ module Bivrotha
 
       url = mgmt("/catalogs/items")
       rid = nil
-      rid = send_request(:post, "#{url}/replace", { catalog: catalog }, Bivrotha.uuid7)["replaceId"] if mode == "replace" && items.size > 1000
+      rid = send_request(:post, mgmt("/catalogs/items/replace"), { catalog: catalog }, Bivrotha.uuid7)["replaceId"] if mode == "replace" && items.size > 1000
       upserted, deleted = 0, nil
       begin
         items.each_slice(1000) do |chunk|
@@ -451,10 +452,10 @@ module Bivrotha
           upserted += r.fetch("upserted", 0)
           deleted = r.fetch("deleted", deleted)
         end
-        deleted = send_request(:post, "#{url}/replace/commit", { catalog: catalog, replaceId: rid }, Bivrotha.uuid7)["deleted"] if rid
+        deleted = send_request(:post, mgmt("/catalogs/items/replace/commit"), { catalog: catalog, replaceId: rid }, Bivrotha.uuid7)["deleted"] if rid
       rescue StandardError
         begin
-          send_request(:delete, "#{url}/replace?#{URI.encode_www_form(replaceId: rid)}") if rid
+          send_request(:delete, mgmt("/catalogs/items/replace", replaceId: rid)) if rid
         rescue StandardError
           nil
         end
@@ -510,7 +511,7 @@ module Bivrotha
     private
 
     def mgmt(path, q = {})
-      q = q.reject { |_, v| blank?(v) }
+      q = { orgId: @org }.merge(q).reject { |_, v| blank?(v) }
       url = "#{@token_url.split("/api/oauth/token").first.chomp("/")}/api/v1#{path}"
       q.empty? ? url : "#{url}?#{URI.encode_www_form(q)}"
     end
