@@ -10,6 +10,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 - `consent_get(subject)`: stored consent of the person the subject belongs to.
 - `get_tombstone` and `lift_tombstone(subject, reason:)`.
 - `Error#retry_after` (seconds): a 429 `erase_rate_limited` is raised at once, not retried.
+- `alias_batch(pairs, dry_run:)` (`POST /v1/alias/batch`): per-pair status, `observed_at`, 1000 pairs per request; `nil` without personalization consent.
+- `Bivrotha.event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); `track(event_id:)` sends one.
+- `batch` takes `defaults:` (fields shared by the batch, sent once) and `atomic:`, and returns a `BatchResult` (still `== ` the number sent) with `replayed` and `payload_mismatches`; `receipts.events` give `duplicate_of`, `first_received_at` and `payload_matches` of a duplicate.
+- W3C trace context (DX-107): `traceparent:` on `track`, `identify` and batch items, and `with_request(traceparent:)` for the incoming request's header; only a valid value is sent (`Bivrotha.valid_traceparent`).
 
 ### Changed
 

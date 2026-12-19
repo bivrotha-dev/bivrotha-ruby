@@ -262,3 +262,128 @@ class ConsentConformanceTest < Minitest::Test
     end
   end
 end
+
+class EventIdFromConformanceTest < Minitest::Test
+  JSON.parse(File.read(FIXTURE))["eventIdFrom"]["cases"].each_with_index do |c, i|
+    define_method("test_event_id_from_#{i}_#{c['name'].gsub(/\W+/, '_')}") do
+      assert_equal c["expected"], Bivrotha.event_id_from(c["namespace"], *c["parts"])
+    end
+  end
+
+  def test_namespace_must_be_a_non_empty_string
+    assert_raises(ArgumentError) { Bivrotha.event_id_from("", "a") }
+  end
+end
+
+# DX-107: the traceparent of an event, from the call or the request; invalid values are never sent.
+class TraceConformanceTest < Minitest::Test
+  JSON.parse(File.read(FIXTURE))["trace"]["cases"].each_with_index do |c, i|
+    next if c["sdks"] && !c["sdks"].include?("ruby")
+
+    define_method("test_trace_#{i}_#{c['name'].gsub(/\W+/, '_')}") do
+      edge = ScriptedEdge.new([])
+      begin
+        cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+        cl.set_consent(["analytics"])
+        track = -> { cl.track("e", subject: { accountId: "u" }, traceparent: c["traceparent"]) }
+        c.key?("requestHeader") ? cl.with_request(traceparent: c["requestHeader"]) { track.call } : track.call
+        assert_equal 1, edge.seen.size
+        want = c["expect"]["traceparent"]
+        want.nil? ? refute(edge.seen[0]["body"].key?("traceparent")) : assert_equal(want, edge.seen[0]["body"]["traceparent"])
+      ensure
+        edge.close
+      end
+    end
+  end
+
+  def test_request_traceparent_does_not_leak_past_the_block
+    edge = ScriptedEdge.new([])
+    cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+    cl.set_consent(["analytics"])
+    cl.with_request(traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01") { cl.track("a") }
+    cl.track("b")
+    assert_equal [true, false], edge.seen.map { |s| s["body"].key?("traceparent") }
+  ensure
+    edge.close
+  end
+end
+
+class AliasBatchConformanceTest < Minitest::Test
+  JSON.parse(File.read(FIXTURE))["alias"]["cases"].each_with_index do |c, i|
+    next unless c["call"]["op"] == "aliasBatch"
+
+    define_method("test_alias_batch_#{i}_#{c['name'].gsub(/\W+/, '_')}") do
+      edge = ScriptedEdge.new(c["exchanges"].map { |x| { "status" => x["status"], "body" => x["response"] } })
+      begin
+        cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+        cl.set_consent(c["consent"])
+        pairs = c["call"]["pairs"].map { |p| p.transform_keys { |k| k.gsub(/([A-Z])/) { "_#{$1.downcase}" }.to_sym } }
+        got = cl.alias_batch(pairs, dry_run: c["call"]["dryRun"] || false)
+        c["result"].nil? ? assert_nil(got) : assert_equal(c["result"], got)
+        assert_equal(c["exchanges"].map { |x| [x["request"]["method"], x["request"]["path"], x["request"]["body"]] },
+                     edge.seen.map { |s| [s["method"], s["path"], s["body"]] })
+      ensure
+        edge.close
+      end
+    end
+  end
+
+  def test_chunks_of_1000_and_numbers_rows_over_the_whole_list
+    row = ->(i) { { "index" => i, "status" => "linked" } }
+    edge = ScriptedEdge.new([{ "status" => 200, "body" => { "results" => (0...1000).map(&row), "counts" => { "linked" => 1000 } } },
+                             { "status" => 200, "body" => { "results" => [row.(0)], "counts" => { "linked" => 1 } } }])
+    cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+    cl.set_consent(["personalization"])
+    r = cl.alias_batch((0..1000).map { |i| { anonymous_id: "s#{i}", account_id: "u#{i}", observed_at: Time.at(0) } })
+    assert_equal [1000, 1001], [edge.seen[0]["body"]["pairs"].size, r["results"].size]
+    assert_equal 1000, r["results"].last["index"]
+    assert_equal 1001, r["counts"]["linked"]
+    assert_equal "1970-01-01T00:00:00.000Z", edge.seen[0]["body"]["pairs"][0]["observedAt"]
+  ensure
+    edge.close
+  end
+end
+
+# EV-20 batch defaults and the receipts of a batch (replayed, payloadMismatches, duplicate details).
+class IngestConformanceTest < Minitest::Test
+  JSON.parse(File.read(FIXTURE))["ingest"]["cases"].each_with_index do |c, i|
+    next unless c["call"]["op"] == "batch"
+
+    define_method("test_ingest_#{i}_#{c['name'].gsub(/\W+/, '_')}") do
+      edge = ScriptedEdge.new([])
+      begin
+        cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+        cl.set_consent(c["consent"])
+        cl.batch(c["call"]["events"], defaults: c["call"]["defaults"], atomic: c["call"]["atomic"] || false)
+        s = edge.seen[0]
+        assert_equal c["request"]["path"], s["path"].split("?")[0]
+        assert_equal c["request"]["query"], s["path"].split("?")[1].to_s
+        assert_equal c["request"]["defaults"], s["body"]["defaults"] if c["request"].key?("defaults")
+      ensure
+        edge.close
+      end
+    end
+  end
+
+  def test_batch_carries_the_receipt_details
+    body = { "accepted" => 0, "duplicate" => 1, "replayed" => true, "payloadMismatches" => 1,
+             "events" => [{ "index" => 0, "status" => "duplicate", "duplicateOf" => "e0", "firstReceivedAt" => "2026-01-01T00:00:00Z",
+                            "payloadMatches" => false }] }
+    edge = ScriptedEdge.new([{ "status" => 202, "body" => body }])
+    cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:#{edge.port}", api_key: "k", sleep: ->(_) {})
+    cl.set_consent(["analytics"])
+    r = cl.batch([{ event: "a", subject: { accountId: "u" } }])
+    assert_equal 1, r
+    assert_equal [true, 1], [r.replayed, r.payload_mismatches]
+    d = r.receipts.events[0]
+    assert_equal ["duplicate", "e0", "2026-01-01T00:00:00Z", false], [d.status, d.duplicate_of, d.first_received_at, d.payload_matches]
+  ensure
+    edge.close
+  end
+
+  def test_nothing_sent_is_not_replayed
+    cl = Bivrotha::Client.new(base_url: "http://127.0.0.1:1", api_key: "k")
+    r = cl.batch([{ event: "a" }])
+    assert_equal [0, false, 0], [r.to_i, r.replayed, r.payload_mismatches]
+  end
+end
