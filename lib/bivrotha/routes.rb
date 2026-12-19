@@ -31,8 +31,19 @@ module Bivrotha
     BULK_IMPORT = "/v1/import"
     SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     CONSENT = "/v1/consent/{subject}"
+    STATUS = "/v1/status"
     EVENT_FATES = "/v1/events/fates"
     PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
   end
+end
+
+module Bivrotha
+  # Regional edge base URLs, by `region` option value.
+  REGIONS = {
+    "us" => "https://edge.bivrotha.com",
+    "eu" => "https://edge-eu.bivrotha.com",
+    "uk" => "https://edge-uk.bivrotha.com",
+    "apac" => "https://edge-apac.bivrotha.com",
+  }.freeze
 end
