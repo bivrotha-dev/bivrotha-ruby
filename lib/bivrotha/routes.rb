@@ -38,6 +38,7 @@ module Bivrotha
     EVENT_FATES = "/v1/events/fates"
     RULES = "/v1/rules"
     LIMITS = "/v1/limits"
+    TRAITS_BATCH = "/v1/traits/batch"
     ALIAS_BATCH = "/v1/alias/batch"
     PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
     WHOAMI = "/v1/whoami"
