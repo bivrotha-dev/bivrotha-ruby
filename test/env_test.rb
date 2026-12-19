@@ -33,6 +33,13 @@ class EnvTest < Minitest::Test
     assert_equal Bivrotha::DEFAULT_EDGE_URL, c.instance_variable_get(:@base)
   end
 
+  def test_api_key_prefix_warns_once
+    _, err = capture_io { Bivrotha::Client.new(api_key: "bvk_x") }
+    assert_equal "", err
+    _, err = capture_io { Bivrotha::Client.new(api_key: "bvp_x") }
+    assert_equal "bivrotha: api_key: expected a bvk_ secret key\n", err
+  end
+
   def test_org_sent_first_on_management_calls
     ENV["BIVROTHA_ORG"] = "o1"
     c = Bivrotha::Client.new(api_key: "k", token_url: "https://m.invalid/api/oauth/token")
