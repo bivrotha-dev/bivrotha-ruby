@@ -60,7 +60,8 @@ module Bivrotha
 
     # The body's retryable when the server sent it, else true for 408, 429 and 5xx.
     def retryable?
-      return false if code == "erase_rate_limited" # the hourly erase budget does not refill by retrying
+      # the hourly erase budget does not refill by retrying; a used-up quota stays used up until resetsAt (OP-45)
+      return false if code == "erase_rate_limited" || code == "quota_exceeded"
       return @body_retryable unless @body_retryable.nil?
 
       [408, 429].include?(status) || status >= 500
@@ -70,6 +71,11 @@ module Bivrotha
     def self.from_response(status, body, retry_after = nil)
       e = new(status, body)
       return PlanUpgradeRequired.new(status, body) if e.code == "plan_upgrade_required"
+      if status == 429 && e.code == "quota_exceeded"
+        e = QuotaExceeded.new(status, body)
+        e.retry_after = retry_after.to_i if retry_after.to_s.strip.match?(/\A\d+\z/)
+        return e
+      end
       return InvalidCursor.new(status, body) if status == 400 && e.fields.any? { |f| f["rule"] == "invalid_cursor" }
 
       e.retry_after = retry_after.to_i if retry_after.to_s.strip.match?(/\A\d+\z/)
@@ -86,6 +92,24 @@ module Bivrotha
       j = JSON.parse(body.to_s)
       @required_plan = j["requiredPlan"]
       @feature = j["feature"]
+    end
+  end
+
+  # 429 quota_exceeded (OP-45): the plan's quota on `meter` is used up until `resets_at` (RFC 3339). Never
+  # retried; `retry_after` is the seconds to the reset, for the caller to decide.
+  class QuotaExceeded < Error
+    attr_reader :meter, :scope, :limit, :used, :resets_at, :upgrade_url
+
+    def initialize(status, body)
+      super
+      j = JSON.parse(body.to_s)
+      j = {} unless j.is_a?(Hash)
+      @meter = j["meter"] if j["meter"].is_a?(String)
+      @scope = j["scope"] if j["scope"].is_a?(String)
+      @limit = j["limit"] if j["limit"].is_a?(Integer)
+      @used = j["used"] if j["used"].is_a?(Integer)
+      @resets_at = j["resetsAt"] if j["resetsAt"].is_a?(String)
+      @upgrade_url = j["upgradeUrl"] if j["upgradeUrl"].is_a?(String)
     end
   end
 

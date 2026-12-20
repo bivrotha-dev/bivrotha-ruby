@@ -51,7 +51,7 @@ retried (3 times, jittered backoff, same idempotency key) before the error is ra
 | `token_url:`                                                                                        |                                       | Client-credentials endpoint, default `https://app.bivrotha.com/api/oauth/token`                                                                                    |
 
 Errors raise `Bivrotha::Error` (`status`, `code`, `fields`, `request_id`, `retry_after`; a 429 `erase_rate_limited` is raised at once); typed subclasses:
-`Bivrotha::PlanUpgradeRequired` (402; `required_plan`, `feature`) and `Bivrotha::InvalidCursor`
+`Bivrotha::PlanUpgradeRequired` (402; `required_plan`, `feature`), `Bivrotha::QuotaExceeded` (429 quota_exceeded, never retried; `meter`, `scope`, `limit`, `used`, `resets_at`, `upgrade_url`) and `Bivrotha::InvalidCursor`
 (`code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only`.
 
 ## Management API
