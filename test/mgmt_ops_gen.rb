@@ -131,7 +131,7 @@ module MgmtOps
     "billing.portal" => ->(cl, c) { cl.billing_portal(REST.(c)) },
     "billing.changePlan" => ->(cl, c) { cl.billing_change_plan(REST.(c)) },
     "billing.estimate" => ->(cl, c) { cl.billing_estimate(REST.(c)) },
-    "billing.usageExport" => ->(cl, c) { cl.billing_usage_export(c["args"]) },
+    "billing.usageExport" => ->(cl, c) { cl.billing_usage_export(REST.(c)) },
     "alertKinds.list" => ->(cl, c) { cl.alert_kinds_list(REST.(c)) },
     "orgs.get" => ->(cl, c) { cl.orgs_get(c["orgId"], REST.(c, "orgId")) },
     "orgs.update" => ->(cl, c) { cl.orgs_update(c["orgId"], c["body"]) },
