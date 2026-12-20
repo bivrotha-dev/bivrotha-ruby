@@ -31,6 +31,7 @@ module Bivrotha
     BULK_IMPORT = "/v1/import"
     SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
     CONSENT = "/v1/consent/{subject}"
+    FLAGS_USAGE = "/v1/flags/usage"
     VISITOR_TOKENS_REVOKE = "/v1/visitor-tokens/revoke"
     APP_CHALLENGE = "/v1/app-tokens/challenge"
     APP_TOKENS = "/v1/app-tokens"
