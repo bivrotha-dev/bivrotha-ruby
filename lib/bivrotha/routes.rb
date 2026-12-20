@@ -36,6 +36,8 @@ module Bivrotha
     APP_CHALLENGE = "/v1/app-tokens/challenge"
     APP_TOKENS = "/v1/app-tokens"
     CONSENT_SELF = "/v1/consent/self"
+    CONSENT_BATCH = "/v1/consent/batch"
+    CONSENT_LOOKUP = "/v1/consent/lookup"
     STATUS = "/v1/status"
     EVENT_FATES = "/v1/events/fates"
     RULES = "/v1/rules"
