@@ -108,5 +108,7 @@ module MgmtOps
     "catalogs.complements.get" => ->(cl, c) { cl.catalogs_complements_get(REST.(c)) },
     "catalogs.complements.put" => ->(cl, c) { cl.catalogs_complements_put(REST.(c)) },
     "catalogs.complements.delete" => ->(cl, c) { cl.catalogs_complements_delete(REST.(c)) },
+    "computedTraits.update" => ->(cl, c) { cl.computed_traits_update(REST.(c)) },
+    "predictions.create" => ->(cl, c) { cl.predictions_create(c["model"]) },
   }.freeze
 end

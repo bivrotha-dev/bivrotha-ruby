@@ -313,5 +313,11 @@ module Bivrotha
 
     # DELETE /catalogs/complements; the decoded JSON.
     def catalogs_complements_delete(params = {}) = mgmt_call("DELETE", "/catalogs/complements", [], params, { "body" => "none" })
+
+    # PUT /computed-traits; the decoded JSON.
+    def computed_traits_update(params = {}) = mgmt_call("PUT", "/computed-traits", [], params, { "body" => "rest" })
+
+    # POST /predictions; the decoded JSON.
+    def predictions_create(model) = mgmt_call("POST", "/predictions", [], model, { "body" => "whole" })
   end
 end
