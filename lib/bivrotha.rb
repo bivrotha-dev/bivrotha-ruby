@@ -608,8 +608,9 @@ module Bivrotha
     def refunds(event_id: nil) = send_request(:get, mgmt("/events/refunds", eventId: event_id))
 
     # PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a replace
-    # session: nothing is deleted until commit; a failed chunk aborts it.
-    def catalog_upsert(items, catalog: "default", mode: "upsert")
+    # session: nothing is deleted until commit; a failed chunk aborts it. effects "profile_only" or "none"
+    # (MK-44) stores the items without letting their changes start journeys (a history load); "all" or nil sends nothing.
+    def catalog_upsert(items, catalog: "default", mode: "upsert", effects: nil)
       return { "upserted" => 0 } if items.empty?
 
       url = mgmt("/catalogs/items")
@@ -619,6 +620,7 @@ module Bivrotha
       begin
         items.each_slice(1000) do |chunk|
           body = { catalog: catalog, mode: mode, items: chunk, replaceId: rid }.compact
+          body[:effects] = effects if %w[profile_only none].include?(effects.to_s)
           r = send_request(:put, url, body, Bivrotha.uuid7) || {}
           upserted += r.fetch("upserted", 0)
           deleted = r.fetch("deleted", deleted)
@@ -633,6 +635,28 @@ module Bivrotha
         raise
       end
       deleted.nil? ? { "upserted" => upserted } : { "upserted" => upserted, "deleted" => deleted }
+    end
+
+    # POST /catalogs/items/import (RC-27): queues an import of the file at url; the options (catalog, format,
+    # compression, mode, replaceId, maxRejects, effects) are posted as given.
+    def catalog_import(url, **options) = send_request(:post, mgmt("/catalogs/items/import"), { url: url, **options }, Bivrotha.uuid7)
+
+    # DELETE /catalogs/items by ids, in chunks of 1000. reason "sold" (MK-44) logs each delete as a sale, which
+    # starts the journeys whose entry is a sold change; the default "removed" starts none.
+    def catalog_delete(ids, catalog: "default", reason: nil)
+      deleted = 0
+      ids.each_slice(1000) do |chunk|
+        body = { catalog: catalog, ids: chunk }
+        body[:reason] = "sold" if reason.to_s == "sold"
+        deleted += (send_request(:delete, mgmt("/catalogs/items"), body, Bivrotha.uuid7) || {}).fetch("deleted", 0)
+      end
+      { "catalog" => catalog, "deleted" => deleted }
+    end
+
+    # GET /catalogs/changes (MK-44): what the catalog log detected (created, price_dropped, back_in_stock, sold, ...),
+    # oldest first. Page with after; nextAfter is set while more follow. Only the options given are sent.
+    def catalog_changes(catalog: nil, kind: nil, after: nil, limit: nil)
+      send_request(:get, mgmt("/catalogs/changes", { catalog: catalog, kind: kind, after: after, limit: limit }.compact))
     end
 
     # Every item of a management list ("/audiences", "/aspects", ...) as a lazy Enumerator, fetched page

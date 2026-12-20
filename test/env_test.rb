@@ -46,4 +46,22 @@ class EnvTest < Minitest::Test
     assert_equal "https://m.invalid/api/v1/catalogs/items/replace?orgId=o1&replaceId=r",
                  c.send(:mgmt, "/catalogs/items/replace", replaceId: "r")
   end
+
+  def test_catalog_changes_effects_and_reason
+    c = Bivrotha::Client.new(api_key: "k", token_url: "https://m.invalid/api/oauth/token")
+    seen = []
+    c.define_singleton_method(:send_request) { |m, u, b = nil, _i = nil| seen << [m, u, b] && { "deleted" => 1 } }
+    c.catalog_changes
+    c.catalog_changes(catalog: "shop", kind: "price_dropped", after: 3, limit: 50)
+    c.catalog_upsert([{ id: "a" }], effects: "all")
+    c.catalog_upsert([{ id: "a" }], effects: "profile_only")
+    c.catalog_import("https://f/x", effects: "none")
+    c.catalog_delete(["a"], reason: "sold")
+    assert_equal "https://m.invalid/api/v1/catalogs/changes", seen[0][1]
+    assert_equal "https://m.invalid/api/v1/catalogs/changes?catalog=shop&kind=price_dropped&after=3&limit=50", seen[1][1]
+    refute seen[2][2].key?(:effects)
+    assert_equal "profile_only", seen[3][2][:effects]
+    assert_equal({ url: "https://f/x", effects: "none" }, seen[4][2])
+    assert_equal "sold", seen[5][2][:reason]
+  end
 end
