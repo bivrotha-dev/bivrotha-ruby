@@ -304,5 +304,14 @@ module Bivrotha
 
     # DELETE /recommend/bulk/{…}; the decoded JSON.
     def recommend_bulk_cancel(id, params = {}) = mgmt_call("DELETE", "/recommend/bulk/{}", [id], params, { "body" => "none" })
+
+    # GET /catalogs/complements; the decoded JSON.
+    def catalogs_complements_get(params = {}) = mgmt_call("GET", "/catalogs/complements", [], params, { "body" => "none" })
+
+    # PUT /catalogs/complements; the decoded JSON.
+    def catalogs_complements_put(params = {}) = mgmt_call("PUT", "/catalogs/complements", [], params, { "body" => "rest" })
+
+    # DELETE /catalogs/complements; the decoded JSON.
+    def catalogs_complements_delete(params = {}) = mgmt_call("DELETE", "/catalogs/complements", [], params, { "body" => "none" })
   end
 end
