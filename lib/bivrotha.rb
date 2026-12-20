@@ -13,6 +13,7 @@ require_relative "bivrotha/admin"
 require_relative "bivrotha/admin_gen"
 require_relative "bivrotha/flags"
 require_relative "bivrotha/routes"
+require_relative "bivrotha/size_entry"
 require_relative "bivrotha/sse"
 
 module Bivrotha
@@ -462,6 +463,11 @@ module Bivrotha
       send_request(:put, subject_path(Routes::PROFILE_PREFERENCES, subject), { values: values },
                    SecureRandom.uuid)
       true
+    end
+
+    # Sets the `sizes` preference: the person's sizes per garment domain and sizing system.
+    def set_sizes(subject, sizes)
+      set_preferences(subject, { sizes: sizes.map { |s| s.respond_to?(:to_h) ? s.to_h : s } })
     end
 
     def clear_preferences(subject)
