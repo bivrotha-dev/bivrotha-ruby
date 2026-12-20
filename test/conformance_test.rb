@@ -2,6 +2,7 @@ require "minitest/autorun"
 require "socket"
 require "net/http"
 require "bivrotha"
+require_relative "mgmt_ops_gen"
 
 FIXTURE = [File.expand_path("../testdata/conformance.json", __dir__), File.expand_path("../../conformance.json", __dir__)]
           .find { |p| File.exist?(p) }
@@ -135,9 +136,9 @@ class ManagementConformanceTest < Minitest::Test
     a = cl.aspects
     pick = ->(*ks) { ks.to_h { [_1, call[_1.to_s]] }.compact }
     case call["op"]
-    when "aspects.list" then a.list(**pick.(:search, :domain, :sensitivity, :limit, :cursor))
+    when "aspects.list" then a.list(**pick.(:search, :domain, :sensitivity, :limit, :cursor, :type, :origin))
     when "aspects.all" then a.all(**pick.(:search, :domain, :sensitivity, :limit)).to_a
-    when "aspects.get" then a.get(call["key"], depth: call["depth"])
+    when "aspects.get" then a.get(call["key"], depth: call["depth"], types: call["types"], min_weight: call["minWeight"])
     when "aspects.setOverride" then a.set_override(call["key"], call["override"])
     when "aspects.clearOverride" then a.clear_override(call["key"])
     when "paginate"
@@ -152,7 +153,24 @@ class ManagementConformanceTest < Minitest::Test
     when "jobs.get" then cl.jobs.get(call["id"])
     when "jobs.cancel" then cl.jobs.cancel(call["id"])
     when "jobs.wait" then cl.jobs.wait(call["id"], interval_ms: call.fetch("intervalMs", 2000))
-    else cl.install_vocabulary(call.fetch("version", "v1"), merge: call.fetch("merge", false))
+    when "vocabulary.install" then cl.install_vocabulary(call.fetch("version", "v1"), merge: call.fetch("merge", false), pack: call["pack"])
+    when "members.tokens" # list, then end one token when the case names it
+      out = cl.members_tokens(call["userId"], { "orgId" => call["orgId"] })
+      call["revoke"] ? cl.members_revoke_token(call["userId"], call["revoke"], { "orgId" => call["orgId"] }) : out
+    when "recommend.bulk.download" then cl.recommend_bulk_download(call["id"])
+    else
+      raise "no Ruby client method for op #{call['op']}" unless MgmtOps::CALLS.key?(call["op"]) # fail, never skip
+
+      MgmtOps::CALLS[call["op"]].call(cl, call)
+    end
+  end
+
+  # every field of want is in got (extra response fields are fine)
+  def within?(want, got)
+    case want
+    when Hash then got.is_a?(Hash) && want.all? { |k, v| within?(v, got[k]) }
+    when Array then got.is_a?(Array) && got.size == want.size && want.zip(got).all? { |a, b| within?(a, b) }
+    else want == got
     end
   end
 
@@ -179,7 +197,7 @@ class ManagementConformanceTest < Minitest::Test
         end
       else
         got = run_op(cl, c["call"])
-        c["result"].nil? ? assert_nil(got) : assert_equal(c["result"], got)
+        c["result"].nil? ? assert_nil(got) : assert(within?(c["result"], got), "result #{got.inspect}, want #{c['result'].inspect}")
       end
       assert_raises(StopIteration) { ex.next }
     end

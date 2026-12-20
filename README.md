@@ -72,6 +72,13 @@ client.install_vocabulary("v1", merge: true)
 client.jobs.wait(job_id)                                                # also jobs.list / get / cancel
 ```
 
+Every other management operation is a client method named for the Node call in snake case, for example
+`client.dsr_export_link(id, format: "ndjson")`, `client.log_drains_create(...)`, `client.operator_access_approve(id)`,
+`client.limits_get(orgId: org)`. Path ids are arguments; the params hash carries the query fields or the JSON body
+(a list is comma-joined in a query) and the result is the decoded JSON. `aspects_all_changes` and `profiles_export`
+return an Enumerator over every page; `recommend_bulk_download(id)` returns the run's rows. The methods are generated
+(`node ../go/gen/gen_mgmt.mjs`) from `../go/gen/mgmt_ops.json`; do not edit `lib/bivrotha/admin_gen.rb`.
+
 ## Compatibility and support
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every SDK runs the one shared conformance file (`sdk/conformance.json`, `testdata/conformance.json` in this repo): consent gating, batching, retries, UUIDv7 ids, purposes.
