@@ -105,5 +105,8 @@ module MgmtOps
     "recommend.bulk.get" => ->(cl, c) { cl.recommend_bulk_get(c["id"], REST.(c, "id")) },
     "recommend.bulk.list" => ->(cl, c) { cl.recommend_bulk_list(REST.(c)) },
     "recommend.bulk.cancel" => ->(cl, c) { cl.recommend_bulk_cancel(c["id"], REST.(c, "id")) },
+    "catalogs.complements.get" => ->(cl, c) { cl.catalogs_complements_get(REST.(c)) },
+    "catalogs.complements.put" => ->(cl, c) { cl.catalogs_complements_put(REST.(c)) },
+    "catalogs.complements.delete" => ->(cl, c) { cl.catalogs_complements_delete(REST.(c)) },
   }.freeze
 end
