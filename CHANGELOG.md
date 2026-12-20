@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Every management operation of the shared conformance file as a client method (about 100: `dsr_*`, `rights_*`, `limits_*`, `log_drains_*`, `properties_*`, `property_groups_*`, `operator_access_*`, `connectors_*`, `interests_*`, `requests_*`, `members_*`, `recommend_bulk_*`, `profiles_export`, `profiles_at`, ...), generated from `sdk/go/gen/mgmt_ops.json`; `recommend_bulk_download`, `install_vocabulary(pack:)`, `aspects.list(type:, origin:)`, `aspects.get(types:, min_weight:)`, `lookalike_score(explain:)`.
 - `Bivrotha::QuotaExceeded` (an `Error`): a 429 `quota_exceeded` is never retried, even by an older server, and exposes `meter`, `scope`, `limit`, `used`, `resets_at`, `upgrade_url` (OP-45).
 - `client.jobs` (`list`, `get`, `cancel`, `wait`): management jobs; `wait` raises `job_wait_timeout`.
 - `consent_get(subject)`: stored consent of the person the subject belongs to.

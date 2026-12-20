@@ -9,6 +9,8 @@ require "json"
 require "net/http"
 require "securerandom"
 require "uri"
+require_relative "bivrotha/admin"
+require_relative "bivrotha/admin_gen"
 require_relative "bivrotha/flags"
 require_relative "bivrotha/routes"
 require_relative "bivrotha/sse"
@@ -224,6 +226,9 @@ module Bivrotha
   end
 
   class Client
+    include Admin
+    include AdminGen
+
     # property_id set: api_key is a property secret, sent as X-Bivrotha-* headers.
     # Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
     # BIVROTHA_PROPERTY_ID (NET_* still work), the variables the CLI and MCP server read.
@@ -579,10 +584,10 @@ module Bivrotha
     end
 
     # Similarity to a seed (segment, audience, list, "best_customers"): {"score", "percentile"}.
-    def lookalike_score(seed, subject: nil, context: nil)
+    def lookalike_score(seed, subject: nil, context: nil, explain: nil)
       raise ArgumentError, "seed is required" if blank?(seed)
 
-      send_request(:post, Routes::LOOKALIKE_SCORE, { seed: seed, subject: subject, context: context }.compact)
+      send_request(:post, Routes::LOOKALIKE_SCORE, { seed: seed, subject: subject, context: context, explain: explain }.compact)
     end
 
     # Management API (EV-10, REC-3): the host the token URL points at, like the py SDK.
@@ -637,10 +642,11 @@ module Bivrotha
         q = query.dup
         loop do
           page = send_request(:get, mgmt(path, q)) || {}
-          (page.values_at("items", "rows", "members", "nodes").compact.first || []).each { y << _1 }
-          break if blank?(page["nextCursor"])
+          (page.values_at("items", "rows", "members", "nodes", "profiles").compact.first || []).each { y << _1 }
+          nxt = page["nextCursor"] || page["next"] # profile export answers `next`
+          break if blank?(nxt)
 
-          q = q.merge("cursor" => page["nextCursor"])
+          q = q.merge("cursor" => nxt)
         end
       end
     end
@@ -653,8 +659,21 @@ module Bivrotha
 
     # POST /schemas/vocabulary -> {vocabulary, events: [{eventName, status, error?}]}. merge: true also adds
     # the vocabulary's missing optional fields to events the org already registered.
-    def install_vocabulary(version = "v1", merge: false)
-      send_request(:post, mgmt("/schemas/vocabulary", version: version, merge: merge ? "true" : nil))
+    # pack: installs one named pack (core, app_lifecycle, live_commerce, marketplace).
+    def install_vocabulary(version = "v1", merge: false, pack: nil)
+      send_request(:post, mgmt("/schemas/vocabulary", version: version, merge: merge ? "true" : nil, pack: pack))
+    end
+
+    # The rows of a done bulk run, read from the NDJSON of its result link (no credential is sent to it).
+    # Raises Error code bulk_not_done while the run has no link.
+    def recommend_bulk_download(id)
+      run = recommend_bulk_get(id)
+      raise Error.new(409, JSON.generate({ "error" => "bulk_not_done", "message" => "run #{id} is #{run['status']}" })) if blank?(run["resultUrl"])
+
+      status, raw = http(:get, run["resultUrl"], nil, {})
+      raise Error.new(status, "bulk results: HTTP #{status}") if status >= 300
+
+      raw.each_line.reject { _1.strip.empty? }.map { JSON.parse(_1) }
     end
 
     def token
@@ -796,8 +815,10 @@ module Bivrotha
     def initialize(client) = @c = client
 
     # One page: {items, total, nextCursor}.
-    def list(search: nil, domain: nil, sensitivity: nil, limit: nil, cursor: nil)
-      req(:get, "/aspects", { search: search, domain: domain, sensitivity: sensitivity, limit: limit, cursor: cursor })
+    # type: one value type or a list (comma-joined); origin: "org" keeps only the org's own aspects.
+    def list(search: nil, domain: nil, sensitivity: nil, limit: nil, cursor: nil, type: nil, origin: nil)
+      req(:get, "/aspects", { search: search, domain: domain, sensitivity: sensitivity, limit: limit, cursor: cursor,
+                              type: type.is_a?(Array) ? type.join(",") : type, origin: origin })
     end
 
     # Every matching aspect, paged lazily.
@@ -806,7 +827,10 @@ module Bivrotha
     end
 
     # One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2).
-    def get(key, depth: nil) = req(:get, "/aspects/#{URI.encode_uri_component(key)}", { depth: depth })
+    # types narrows the relation kinds, min_weight the edges.
+    def get(key, depth: nil, types: nil, min_weight: nil)
+      req(:get, "/aspects/#{URI.encode_uri_component(key)}", { depth: depth, types: types.is_a?(Array) ? types.join(",") : types, minWeight: min_weight })
+    end
 
     def domains = req(:get, "/aspects/domains")
 
