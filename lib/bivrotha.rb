@@ -726,7 +726,8 @@ module Bivrotha
     private
 
     def mgmt(path, q = {})
-      q = { orgId: @org }.merge(q).reject { |_, v| blank?(v) }
+      # `environment:` selects the data space (prod is the default and is not sent); a per-call value wins.
+      q = { orgId: @org, environment: (@env_override unless @env_override == "prod") }.merge(q).reject { |_, v| blank?(v) }
       url = "#{@token_url.split("/api/oauth/token").first.chomp("/")}/api/v1#{path}"
       q.empty? ? url : "#{url}?#{URI.encode_www_form(q)}"
     end

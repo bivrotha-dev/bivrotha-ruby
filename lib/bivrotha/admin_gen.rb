@@ -319,5 +319,95 @@ module Bivrotha
 
     # POST /predictions; the decoded JSON.
     def predictions_create(model) = mgmt_call("POST", "/predictions", [], model, { "body" => "whole" })
+
+    # POST /region-moves; the decoded JSON.
+    def region_moves_plan(params = {}) = mgmt_call("POST", "/region-moves", [], params, { "body" => "rest", "defaults" => { "dryRun" => true } })
+
+    # POST /region-moves/{…}/cancel; the decoded JSON.
+    def region_moves_cancel(id, params = {}) = mgmt_call("POST", "/region-moves/{}/cancel", [id], params, { "body" => "rest", "query" => ["orgId"] })
+
+    # POST /sandbox/seed; the decoded JSON.
+    def sandbox_seed(params = {}) = mgmt_call("POST", "/sandbox/seed", [], params, { "body" => "rest", "query" => ["orgId"] })
+
+    # DELETE /sandbox/seed; the decoded JSON.
+    def sandbox_clear(params = {}) = mgmt_call("DELETE", "/sandbox/seed", [], params, { "body" => "none" })
+
+    # GET /legal/network-agreement; the decoded JSON.
+    def legal_network_agreement(params = {}) = mgmt_call("GET", "/legal/network-agreement", [], params, { "body" => "none" })
+
+    # POST /legal/network-agreement; the decoded JSON.
+    def legal_sign_network_agreement(params = {}) = mgmt_call("POST", "/legal/network-agreement", [], params, { "body" => "rest" })
+
+    # POST /network/reports; the decoded JSON.
+    def network_report(params = {}) = mgmt_call("POST", "/network/reports", [], params, { "body" => "rest" })
+
+    # GET /network/reports; the decoded JSON.
+    def network_reports(params = {}) = mgmt_call("GET", "/network/reports", [], params, { "body" => "none" })
+
+    # PUT /audiences/{…}; the decoded JSON.
+    def audiences_update(id, body) = mgmt_call("PUT", "/audiences/{}", [id], body, { "body" => "whole" })
+
+    # POST /licenses/{…}/activate; the decoded JSON.
+    def market_activate(license_id, params = {}) = mgmt_call("POST", "/licenses/{}/activate", [license_id], params, { "body" => "rest" })
+
+    # POST /licenses/{…}/exports; the decoded JSON.
+    def market_export_license(license_id, params = {}) = mgmt_call("POST", "/licenses/{}/exports", [license_id], params, { "body" => "rest" })
+
+    # GET /licenses/{…}/insight; the decoded JSON.
+    def market_insight(license_id, params = {}) = mgmt_call("GET", "/licenses/{}/insight", [license_id], params, { "body" => "none" })
+
+    # GET /licenses/{…}/deliveries; the decoded JSON.
+    def market_deliveries(license_id, params = {}) = mgmt_call("GET", "/licenses/{}/deliveries", [license_id], params, { "body" => "none" })
+
+    # GET /listings/{…}/licenses; the decoded JSON.
+    def market_listing_licenses(listing_id, params = {}) = mgmt_call("GET", "/listings/{}/licenses", [listing_id], params, { "body" => "none" })
+
+    # GET /market/ledger; the decoded JSON.
+    def market_ledger(params = {}) = mgmt_call("GET", "/market/ledger", [], params, { "body" => "none" })
+
+    # GET /market/statements; the decoded JSON.
+    def market_statements(params = {}) = mgmt_call("GET", "/market/statements", [], params, { "body" => "none" })
+
+    # GET /billing/profile; the decoded JSON.
+    def billing_profile(params = {}) = mgmt_call("GET", "/billing/profile", [], params, { "body" => "none" })
+
+    # PUT /billing/profile; the decoded JSON.
+    def billing_set_profile(params = {}) = mgmt_call("PUT", "/billing/profile", [], params, { "body" => "rest" })
+
+    # GET /billing/portal; the decoded JSON.
+    def billing_portal(params = {}) = mgmt_call("GET", "/billing/portal", [], params, { "body" => "none" })
+
+    # POST /billing; the decoded JSON.
+    def billing_change_plan(params = {}) = mgmt_call("POST", "/billing", [], params, { "body" => "rest" })
+
+    # POST /billing/estimate; the decoded JSON.
+    def billing_estimate(params = {}) = mgmt_call("POST", "/billing/estimate", [], params, { "body" => "rest" })
+
+    # GET /billing/usage-export; the decoded JSON.
+    def billing_usage_export(params = {}) = mgmt_call("GET", "/billing/usage-export", [], params, { "body" => "none", "defaults" => { "format" => "json" } })
+
+    # GET /observability/alert-kinds; the decoded JSON.
+    def alert_kinds_list(params = {}) = mgmt_call("GET", "/observability/alert-kinds", [], params, { "body" => "none" })
+
+    # GET /orgs/{…}; the decoded JSON.
+    def orgs_get(org_id, params = {}) = mgmt_call("GET", "/orgs/{}", [org_id], params, { "body" => "none" })
+
+    # PATCH /orgs/{…}; the decoded JSON.
+    def orgs_update(org_id, body) = mgmt_call("PATCH", "/orgs/{}", [org_id], body, { "body" => "whole" })
+
+    # POST /properties/{…}/promote; the decoded JSON.
+    def properties_promote(id, params = {}) = mgmt_call("POST", "/properties/{}/promote", [id], params, { "body" => "rest", "query" => ["orgId"], "defaults" => { "dryRun" => true } })
+
+    # GET /interests/settings; the decoded JSON.
+    def interests_settings_get(params = {}) = mgmt_call("GET", "/interests/settings", [], params, { "body" => "none" })
+
+    # PUT /interests/settings; the decoded JSON.
+    def interests_settings_set(params = {}) = mgmt_call("PUT", "/interests/settings", [], params, { "body" => "rest" })
+
+    # GET /aspects/coverage; the decoded JSON.
+    def aspects_coverage(params = {}) = mgmt_call("GET", "/aspects/coverage", [], params, { "body" => "none" })
+
+    # POST /aspects/coverage/refresh; the decoded JSON.
+    def aspects_refresh_coverage(params = {}) = mgmt_call("POST", "/aspects/coverage/refresh", [], params, { "body" => "none" })
   end
 end

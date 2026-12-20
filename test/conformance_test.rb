@@ -177,7 +177,9 @@ class ManagementConformanceTest < Minitest::Test
   DOC = JSON.parse(File.read(FIXTURE))
   (DOC["management"]["cases"] + DOC["jobs"]["cases"]).each_with_index do |c, i|
     define_method("test_management_#{i}_#{c["name"].gsub(/\W+/, "_")}") do
-      cl = Bivrotha::Client.new(base_url: "http://edge", api_key: "k", token_url: "http://app/api/oauth/token", sleep: ->(_) {})
+      # OP-12: a case may build the client with the data-space environment, sent next to the org
+      admin = c["call"]["adminEnvironment"] ? { org: c["call"]["orgId"], environment: c["call"]["adminEnvironment"] } : {}
+      cl = Bivrotha::Client.new(base_url: "http://edge", api_key: "k", token_url: "http://app/api/oauth/token", sleep: ->(_) {}, **admin)
       ex = c["exchanges"].each
       test = self
       cl.define_singleton_method(:http) do |m, url, payload, _h|
