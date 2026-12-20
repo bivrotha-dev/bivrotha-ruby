@@ -416,7 +416,7 @@ module Bivrotha
                            "environment" => @env_override || @flags[1],
                            "now" => (Time.now.to_f * 1000).to_i
                          })
-      expose(key, d["variant"], subject) if d["exposure"] && !blank?(subject)
+      expose(key, d["variant"], subject, f["epoch"].to_i) if d["exposure"] && !blank?(subject)
       d.merge("reason" => d["exposure"] ? "evaluated" : "default")
     end
 
@@ -739,8 +739,9 @@ module Bivrotha
       @property ? { "x-bivrotha-property" => @property, "x-bivrotha-secret" => @key } : { "authorization" => "Bearer #{token}" }
     end
 
-    def expose(key, variant, subject)
-      k = "#{key}\0#{variant}\0#{subject}"
+    # AJ-83: the epoch is raised when an experiment on the flag starts or resumes; a new one sends again
+    def expose(key, variant, subject, epoch = 0)
+      k = "#{key}\0#{variant}\0#{subject}\0#{epoch}"
       return if @exposed.key?(k) || !allowed?(DEFAULT_PURPOSE)
 
       @exposed[k] = true

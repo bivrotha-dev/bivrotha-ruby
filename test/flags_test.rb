@@ -52,6 +52,23 @@ class ClientFlagsTest < Minitest::Test
     assert_equal "fb", c.flag("missing", "u1", fallback: "fb")
   end
 
+  def test_a_raised_epoch_sends_the_exposure_again_and_the_same_epoch_does_not
+    c = Stub.new(base_url: "https://e", api_key: "s", property_id: "p")
+    c.set_consent(%w[analytics personalization])
+    exposures = -> { c.calls.count { |x| x[1].end_with?("/v1/events") } }
+    serve = -> { 2.times { c.flag("checkout", "acct-42") } }
+    c.doc = { "environment" => "prod", "flags" => VECTORS["flags"] }
+    serve.call
+    assert_equal 1, exposures.call
+    c.doc = { "environment" => "prod", "flags" => VECTORS["flags"].map { |f| f.merge("epoch" => 1) } }
+    c.refresh_flags
+    serve.call
+    assert_equal 2, exposures.call
+    c.refresh_flags
+    serve.call
+    assert_equal 2, exposures.call
+  end
+
   def test_revoke_and_offline_outbox
     Dir.mktmpdir do |dir|
       c = Stub.new(base_url: "https://e", api_key: "s", offline_dir: dir, max_retries: 0, sleep: ->(_) {})
