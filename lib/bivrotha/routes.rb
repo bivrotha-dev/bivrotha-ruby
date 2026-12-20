@@ -46,6 +46,7 @@ module Bivrotha
     WHOAMI = "/v1/whoami"
     PROFILE_WEARERS = "/v1/profiles/{subject}/wearers"
     PROFILE_WEARER = "/v1/profiles/{subject}/wearers/{wearer}"
+    PROFILE_NEXT_QUESTIONS = "/v1/profiles/{subject}/next-questions"
     RECOMMEND_BATCH = "/v1/recommend/batch"
     PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
     PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
