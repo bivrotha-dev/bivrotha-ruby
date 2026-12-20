@@ -55,8 +55,8 @@ module Bivrotha
                else attr.start_with?("trait.") ? (ctx["traits"] || {})[attr[6..]] : nil
                end
       missing = actual.nil?
-      return !missing if op == "exists"
-      return missing if op == "not_exists"
+      return !missing if %w[exists known].include?(op)
+      return missing if %w[not_exists unknown].include?(op)
 
       wants = want.is_a?(Array) ? want : [want]
       any_in = ->(a) { (a.is_a?(Array) ? a : [a]).any? { |x| wants.any? { |w| same?(x, w) } } }
