@@ -54,6 +54,15 @@ Errors raise `Bivrotha::Error` (`status`, `code`, `fields`, `request_id`, `retry
 `Bivrotha::PlanUpgradeRequired` (402; `required_plan`, `feature`), `Bivrotha::QuotaExceeded` (429 quota_exceeded, never retried; `meter`, `scope`, `limit`, `used`, `resets_at`, `upgrade_url`) and `Bivrotha::InvalidCursor`
 (`code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only`.
 
+## Signed envelopes
+
+```ruby
+results = Bivrotha.send_envelopes(ingest_url, source_secret, [{ id: "e1", type: "acme.form.submitted",
+                                                              occurred_at: "2026-12-19T10:00:00Z", person: { id: "acc_1" } }])
+```
+
+Sends 1 to 100 envelopes (`Bivrotha::MAX_ENVELOPE_BATCH`) to a connector source (the `ingestUrl` of `POST /integrations`), signed with its secret in `X-Bivrotha-Signature`. A batch is not atomic: read the per-item results (`status` accepted, ignored or invalid), one per envelope in request order. A refused request raises `Bivrotha::Error`. `Bivrotha.sign_webhook` and `Bivrotha.verify_webhook(secret, raw_body, header)` sign and check the same header (any `v1` may match while a secret is rotated).
+
 ## Management API
 
 Calls `/api/v1` on the host your `token_url:` points at.
