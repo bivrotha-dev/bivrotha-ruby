@@ -16,7 +16,7 @@ class IdentifiersTest < Minitest::Test
             when "hashIdentifier" then ids.hash_identifier(c["kind"], c["input"], c["defaultCallingCode"])
             else ids.scrub_pii(c["input"], allow: c["allow"] || [], deny: c["deny"] || [])
             end
-      assert_equal c["expect"], got
+      c["expect"].nil? ? assert_nil(got) : assert_equal(c["expect"], got)
     end
   end
 end
