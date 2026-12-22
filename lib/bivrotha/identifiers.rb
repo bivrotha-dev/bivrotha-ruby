@@ -4,7 +4,10 @@ module Bivrotha
   # Identifier helpers (shared vectors: sdk/conformance.d/dx-sdk-helpers.json, run by every SDK).
   module Identifiers
     EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/
-    SENSITIVE = %w[password passwd secret token ssn cvv cvc cardnumber authorization apikey].freeze
+    # A key is secret by its whole segments (camelCase, _, -, .), never by a substring: max_tokens, token_count,
+    # tokenizer and passwordless_enabled are not.
+    WORDS = %w[password passwd pwd passphrase secret ssn cvv cvc authorization].freeze
+    JOINED = %w[apikey accesskey privatekey secretkey cardnumber cardnum accesstoken refreshtoken idtoken authtoken apitoken bearertoken sessiontoken csrftoken].freeze
     module_function
 
     # Trimmed, lower-cased address; for gmail.com and googlemail.com also without dots and +tag. nil when it is not an address.
@@ -47,15 +50,24 @@ module Bivrotha
       v && Digest::SHA256.hexdigest(v)
     end
 
-    # A copy with sensitive keys set to "[redacted]" and email addresses in text to "[email]".
-    def scrub_pii(value)
+    def secret_key?(key)
+      seg = key.to_s.gsub(/([a-z0-9])([A-Z])/, '\1 \2').split(/[^A-Za-z0-9]+/).reject(&:empty?).map(&:downcase)
+      return true if seg == ["token"]
+      seg.each_with_index.any? { |w, i| WORDS.include?(w) || JOINED.include?(w) || (i > 0 && JOINED.include?(seg[i - 1] + w)) }
+    end
+
+    # A copy with secret keys set to "[redacted]" and email addresses in text to "[email]". allow and deny are key
+    # names (any case, exact) that are never or always redacted; deny wins.
+    def scrub_pii(value, allow: [], deny: [])
+      a = allow.map { |k| k.to_s.downcase }
+      d = deny.map { |k| k.to_s.downcase }
       case value
       when String then value.gsub(EMAIL_IN_TEXT, "[email]")
-      when Array then value.map { |v| scrub_pii(v) }
+      when Array then value.map { |v| scrub_pii(v, allow: allow, deny: deny) }
       when Hash
         value.to_h do |k, v|
-          key = k.to_s.downcase.delete("_-")
-          [k, SENSITIVE.any? { |w| key.include?(w) } ? "[redacted]" : scrub_pii(v)]
+          l = k.to_s.downcase
+          [k, d.include?(l) || (!a.include?(l) && secret_key?(k)) ? "[redacted]" : scrub_pii(v, allow: allow, deny: deny)]
         end
       else value
       end
