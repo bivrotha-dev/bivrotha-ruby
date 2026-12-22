@@ -19,7 +19,7 @@ require_relative "bivrotha/size_entry"
 require_relative "bivrotha/sse"
 
 module Bivrotha
-  VERSION = "0.4.1"
+  VERSION = "0.5.0"
   DEFAULT_PURPOSE = "analytics"
   # Client credentials are exchanged at the management app, not the edge (C7).
   DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
