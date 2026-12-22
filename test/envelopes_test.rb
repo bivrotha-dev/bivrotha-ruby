@@ -109,8 +109,10 @@ class EnvelopesTest < Minitest::Test
       else
         ev = call.call
         assert_equal c["expect"]["type"], ev.type
-        assert_equal c["expect"]["family"], ev.family
-        assert_equal c["expect"]["deliveryId"], ev.delivery_id
+        # assert_equal with a nil expectation fails on current minitest: nil needs assert_nil
+        [[c["expect"]["family"], ev.family], [c["expect"]["deliveryId"], ev.delivery_id]].each do |want, got|
+          want.nil? ? assert_nil(got) : assert_equal(want, got)
+        end
       end
     end
   end
