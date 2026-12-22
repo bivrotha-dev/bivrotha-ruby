@@ -91,6 +91,30 @@ class EnvelopesTest < Minitest::Test
     end
   end
 
+  WHOLE["webhooks"]["cases"].each do |c|
+    define_method("test_construct_event_#{c['name'].gsub(/\W+/, '_')}") do
+      t = c["now"] + (c["skew"] || 0)
+      sig = case c["signature"]
+            when "v1" then Bivrotha.sign_webhook(c["secret"], c["body"], t)
+            when "v1_overlap"
+              "#{Bivrotha.sign_webhook('another', c['body'], t)},v1=#{Bivrotha.sign_webhook(c['secret'], c['body'], t).split(',v1=')[1]}"
+            when "bad" then Bivrotha.sign_webhook("another", c["body"], t)
+            when "sha256" then "sha256=#{OpenSSL::HMAC.hexdigest('SHA256', c['secret'], c['body'])}"
+            end
+      seen = c["tamper"] ? "#{c['body']} " : c["body"]
+      args = c["bare"] ? [{}, { signature: sig, event: c["event"] }] : [c["headers"], sig ? { signature: sig } : {}]
+      call = -> { Bivrotha.construct_event(c["secret"], seen, args[0], strict: c["strict"] == true, now: c["now"], **args[1]) }
+      if c["expect"]["error"]
+        assert_equal c["expect"]["error"], assert_raises(Bivrotha::Error, &call).code
+      else
+        ev = call.call
+        assert_equal c["expect"]["type"], ev.type
+        assert_equal c["expect"]["family"], ev.family
+        assert_equal c["expect"]["deliveryId"], ev.delivery_id
+      end
+    end
+  end
+
   WHOLE["webhookRotation"]["cases"].each do |c|
     define_method("test_webhook_rotation_#{c['name'].gsub(/\W+/, '_')}") do
       assert_equal c["expect"], Bivrotha.verify_webhook(c["secret"], c["body"], c["header"], now: c["now"])
