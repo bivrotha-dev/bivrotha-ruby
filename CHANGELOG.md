@@ -2,7 +2,7 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-22
 
 ### Added
 
@@ -32,6 +32,10 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 ### Fixed
 
 - A subject with only an `accountId` is sent as `{accountId}`; no event id stands in for an anonymous id.
+
+### Migration
+
+- A new one-time warning appears if the API key does not start with `bvk_`; use a secret key to silence it.
 
 ## [0.4.1] - 2026-12-19
 
