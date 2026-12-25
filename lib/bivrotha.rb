@@ -12,7 +12,6 @@ require "uri"
 require_relative "bivrotha/admin"
 require_relative "bivrotha/admin_gen"
 require_relative "bivrotha/envelopes"
-require_relative "bivrotha/flags"
 require_relative "bivrotha/identifiers"
 require_relative "bivrotha/routes"
 require_relative "bivrotha/size_entry"
@@ -238,7 +237,7 @@ module Bivrotha
     def initialize(base_url: nil, api_key: nil, client_id: nil, client_secret: nil,
                    property_id: nil, max_retries: 3, timeout: 10,
                    sleep: ->(s) { Kernel.sleep(s) },
-                   token_url: DEFAULT_TOKEN_URL, flags_ttl: 30, environment: nil, offline_dir: nil, org: nil)
+                   token_url: DEFAULT_TOKEN_URL, environment: nil, offline_dir: nil, org: nil)
       base_url ||= Bivrotha.env_default("EDGE_URL") || DEFAULT_EDGE_URL
       api_key ||= Bivrotha.env_default("API_KEY") if blank?(client_id)
       property_id ||= Bivrotha.env_default("PROPERTY_ID")
@@ -254,10 +253,7 @@ module Bivrotha
       @jwt = nil
       @consent = nil # nil = unset = denied
       @token_url = token_url
-      # Flags ruleset v2: fetched once, re-read (conditional on the ETag) every flags_ttl seconds.
-      @flags_ttl, @env_override = flags_ttl, environment
-      @flags = nil # [map, environment, etag, fetched_at]
-      @exposed = {}
+      @env_override = environment
       # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
       @outbox = offline_dir && File.join(offline_dir, "bivrotha-outbox.jsonl")
       @outbox_mutex = Mutex.new
@@ -378,62 +374,6 @@ module Bivrotha
         File.rename("#{@outbox}.tmp", @outbox)
         left.size
       end
-    end
-
-    # Fetches the flag document now (conditional on the last ETag).
-    def refresh_flags
-      h = auth_headers
-      h["if-none-match"] = @flags[2] if @flags && !blank?(@flags[2])
-      status, raw, etag = http(:get, @base + Routes::FLAGS, nil, h)
-      if status == 304 && @flags
-        @flags = [@flags[0], @flags[1], @flags[2], now]
-        return @flags[0]
-      end
-      raise Error.from_response(status, raw) if status >= 300
-
-      doc = JSON.parse(raw)
-      map = (doc["flags"] || []).to_h { |f| [f["key"], f] }
-      @flags = [map, doc["environment"], etag, now]
-      map
-    end
-
-    # {"variant", "value", "exposure", "reason"}. subject should be the account id once known.
-    # Without the personalization purpose, or for an unknown flag, the fallback. One $exposure
-    # event is logged per subject, flag and variant.
-    def flag_decision(key, subject, segments: [], traits: {}, fallback: "control")
-      miss = { "variant" => fallback, "value" => fallback, "exposure" => false }
-      return miss.merge("reason" => "no_consent") unless allowed?("personalization")
-
-      begin
-        refresh_flags if @flags.nil? || now - @flags[3] >= @flags_ttl
-      rescue Error, SystemCallError, IOError, Timeout::Error, SocketError, JSON::ParserError
-        return miss.merge("reason" => "unknown_flag") if @flags.nil?
-      end
-      f = @flags[0][key]
-      return miss.merge("reason" => "unknown_flag") if f.nil?
-
-      d = Flags.evaluate(f, {
-                           "subject" => subject, "personalization" => true, "segments" => segments,
-                           "traits" => (traits || {}).transform_keys(&:to_s),
-                           "environment" => @env_override || @flags[1],
-                           "now" => (Time.now.to_f * 1000).to_i
-                         })
-      expose(key, d["variant"], subject, f["epoch"].to_i) if d["exposure"] && !blank?(subject)
-      d.merge("reason" => d["exposure"] ? "evaluated" : "default")
-    end
-
-    def flag(key, subject, **kw) = flag_decision(key, subject, **kw)["variant"]
-
-    # Typed value: fallback without consent, for an unknown flag or a value of another type.
-    def flag_value(key, subject, fallback, **kw)
-      d = flag_decision(key, subject, **kw)
-      v = %w[evaluated default].include?(d["reason"]) ? d["value"] : nil
-      return fallback if v.nil?
-      return v if fallback.nil?
-      return (Flags.bool?(v) ? v : fallback) if Flags.bool?(fallback)
-      return (Flags.num?(v) ? v : fallback) if Flags.num?(fallback)
-
-      v.is_a?(fallback.class) ? v : fallback
     end
 
     def features(subject, patterns, purpose)
@@ -740,18 +680,6 @@ module Bivrotha
 
     def auth_headers
       @property ? { "x-bivrotha-property" => @property, "x-bivrotha-secret" => @key } : { "authorization" => "Bearer #{token}" }
-    end
-
-    # AJ-83: the epoch is raised when an experiment on the flag starts or resumes; a new one sends again
-    def expose(key, variant, subject, epoch = 0)
-      k = "#{key}\0#{variant}\0#{subject}\0#{epoch}"
-      return if @exposed.key?(k) || !allowed?(DEFAULT_PURPOSE)
-
-      @exposed[k] = true
-      @exposed.shift if @exposed.size > 50_000 # bounded: forget the oldest; readouts dedupe
-      track("$exposure", props: { "flag" => key, "variant" => variant }, subject: { anonymousId: subject })
-    rescue Error, SystemCallError, IOError, Timeout::Error, SocketError
-      nil # an exposure must never break the caller's request
     end
 
     # POST with retries; with offline_dir set a transient failure is kept on disk (with its
