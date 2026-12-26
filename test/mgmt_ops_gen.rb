@@ -47,8 +47,6 @@ module MgmtOps
     "eventSensitiveTerms.get" => ->(cl, c) { cl.event_sensitive_terms_get(REST.(c)) },
     "sensitivity.checkBatch" => ->(cl, c) { cl.sensitivity_check_batch(REST.(c)) },
     "catalogSensitivity.get" => ->(cl, c) { cl.catalog_sensitivity_get(REST.(c)) },
-    "support.report" => ->(cl, c) { cl.support_report(REST.(c)) },
-    "support.get" => ->(cl, c) { cl.support_get(c["id"], REST.(c, "id")) },
     "requests.deprecated" => ->(cl, c) { cl.requests_deprecated(REST.(c)) },
     "billing.sla" => ->(cl, c) { cl.billing_sla(REST.(c)) },
     "billing.claimSla" => ->(cl, c) { cl.billing_claim_sla(REST.(c)) },

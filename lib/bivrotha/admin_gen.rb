@@ -131,12 +131,6 @@ module Bivrotha
     # GET /catalogs/sensitivity; the decoded JSON.
     def catalog_sensitivity_get(params = {}) = mgmt_call("GET", "/catalogs/sensitivity", [], params, { "body" => "none" })
 
-    # POST /support/tickets; the decoded JSON.
-    def support_report(params = {}) = mgmt_call("POST", "/support/tickets", [], params, { "body" => "rest" })
-
-    # GET /support/tickets/{…}; the decoded JSON.
-    def support_get(id, params = {}) = mgmt_call("GET", "/support/tickets/{}", [id], params, { "body" => "none" })
-
     # GET /requests; the decoded JSON.
     def requests_deprecated(params = {}) = mgmt_call("GET", "/requests", [], params, { "body" => "none", "fixed" => { "deprecated" => "1" } })
 
