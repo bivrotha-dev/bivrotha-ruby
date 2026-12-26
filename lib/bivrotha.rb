@@ -557,7 +557,7 @@ module Bivrotha
 
     # PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a replace
     # session: nothing is deleted until commit; a failed chunk aborts it. effects "profile_only" or "none"
-    # (MK-44) stores the items without letting their changes start journeys (a history load); "all" or nil sends nothing.
+    # (MK-44) stores the items quietly (a history load); "all" or nil sends nothing.
     def catalog_upsert(items, catalog: "default", mode: "upsert", effects: nil)
       return { "upserted" => 0 } if items.empty?
 
@@ -590,7 +590,7 @@ module Bivrotha
     def catalog_import(url, **options) = send_request(:post, mgmt("/catalogs/items/import"), { url: url, **options }, Bivrotha.uuid7)
 
     # DELETE /catalogs/items by ids, in chunks of 1000. reason "sold" (MK-44) logs each delete as a sale, which
-    # starts the journeys whose entry is a sold change; the default "removed" starts none.
+    # the default is "removed".
     def catalog_delete(ids, catalog: "default", reason: nil)
       deleted = 0
       ids.each_slice(1000) do |chunk|

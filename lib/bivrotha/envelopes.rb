@@ -129,14 +129,11 @@ module Bivrotha
 
     def non_empty(v) = v.is_a?(String) && !v.empty? ? v : nil
 
-    # The type of a body that carries no X-Bivrotha-Event (journey sends, or a bare signature).
+    # The type of a body that carries no X-Bivrotha-Event .
     def webhook_type_of(data)
       return nil unless data.is_a?(Hash)
       return data["type"] if data["type"].is_a?(String)
       return "alert.#{data['status']}" if data["source"] == "bivrotha" && %w[firing resolved].include?(data["status"])
-      if data["name"] == "journey.send"
-        return data["attributes"].is_a?(Hash) && data["attributes"].key?("reason") ? "journey.message_failed" : "journey.message_sent"
-      end
       data["kind"] if data["kind"].is_a?(String) && data.key?("change_id")
     end
 
